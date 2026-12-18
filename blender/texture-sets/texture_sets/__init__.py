@@ -156,7 +156,11 @@ class TS_PT_sets(bpy.types.Panel):
                     layout.template_ID(mat, "ts_set")
                     if mat.ts_set:
                         layout.prop(mat.ts_set, "diffuse_color", text="GLB color")
-                        layout.prop(mat.ts_set, "ts_u16")
+                        uv = layout.column(align=True)
+                        uv.prop(mat.ts_set, "ts_u16")
+                        uv.label(text="Halves Bake0 UV storage.")
+                        uv.label(text="Export fails outside 0–1." if mat.ts_set.ts_u16
+                                 else "Use only for UVs within 0–1.")
                 layout.label(text="Export UVs: Bake0, Bake1 (optional)")
         layout.operator("texture_sets.preview")
         layout.operator("export_scene.texture_sets")
@@ -171,7 +175,15 @@ classes = (TS_OT_export, TS_OT_maps, TS_OT_preview, TS_PT_sets)
 
 
 def register():
-    bpy.types.Material.ts_u16 = BoolProperty(name="16-bit normalized Bake0")
+    bpy.types.Material.ts_u16 = BoolProperty(
+        name="Export 16-bit Bake0 UVs",
+        description=(
+            "Store Bake0 UVs in the GLB as normalized 16-bit integers instead of 32-bit floats. "
+            "This halves the space used by Bake0 coordinates. "
+            "Leave off for tiling outside 0–1 or when you need full precision. "
+            "Blender UVs and texture images stay unchanged"
+        ),
+    )
     bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material, name="Baked material")
     bpy.types.Object.ts_include = BoolProperty(name="Include in GLB")
     for cls in classes:
