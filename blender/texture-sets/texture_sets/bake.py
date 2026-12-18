@@ -27,6 +27,9 @@ def properties():
         ('ROUGHNESS', "Roughness", "Surface roughness"),
         ('EMIT', "Emission", "Shader emission"),
         ('AO', "Ambient occlusion", "Ambient occlusion"),
+        ('TRANSFER_COLOR', "Transfer base color", "Resize baked image tiles using the source and destination UVs"),
+        ('TRANSFER_NORMAL', "Transfer normals", "Resize baked normals and normalize each vector"),
+        ('TRANSFER_MR', "Transfer roughness + metal", "Pack white, roughness and metallic into RGB"),
     ])
 
 
@@ -39,7 +42,7 @@ def nodes(material):
 
 def draw(layout, material):
     header, body = layout.panel("texture_sets.bake", default_closed=True)
-    header.label(text="Cycles baking")
+    header.label(text="Bake maps")
     if body:
         images = dict.fromkeys(node.image for node in nodes(material))
         if not images:
@@ -51,7 +54,8 @@ def draw(layout, material):
             row.prop(image, "ts_pass", text="")
             if image.ts_pass != 'KEEP':
                 row.operator("texture_sets.bake", text="Bake").image_name = image.name
-                body.prop(image, "ts_exclude", text="Exclude")
+                if not image.ts_pass.startswith('TRANSFER_'):
+                    body.prop(image, "ts_exclude", text="Exclude")
         if any(i.ts_pass != 'KEEP' for i in images):
             body.operator("texture_sets.bake", text="Bake Set").material_name = material.name
 
@@ -172,7 +176,7 @@ def bake_maps(images):
 
 
 def color_space(image):
-    if image.ts_pass in {'LIGHT', 'NORMAL', 'ROUGHNESS', 'AO'}:
+    if image.ts_pass in {'LIGHT', 'NORMAL', 'ROUGHNESS', 'AO', 'TRANSFER_NORMAL', 'TRANSFER_MR'}:
         return 'Non-Color'
     if image.ts_pass == 'COMBINED':
         return 'Linear Rec.709'
@@ -226,6 +230,12 @@ def worker(scene_name, output, image_name, layer_name):
     image = bpy.data.images[image_name]
     links, receivers, uv = plan(scene, image)
     targets = {mat for mat, _ in links}
+    if image.ts_pass.startswith('TRANSFER_'):
+        # Blender runs this file directly in a disposable process.
+        sys.path.insert(0, str(Path(__file__).parent))
+        from transfer import transfer
+        transfer(image, receivers, targets, uv, scene.render.bake.margin, output)
+        return
     excluded = set(image.ts_exclude.all_objects) if image.ts_exclude else set()
     for obj in scene.objects:
         if obj.get("ts_preview"):

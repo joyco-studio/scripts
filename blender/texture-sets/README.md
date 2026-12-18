@@ -3,7 +3,7 @@
 Install the ZIP with **Preferences → Add-ons → Install from Disk**. Open the **Texture Sets** tab in the 3D View sidebar.
 
 1. Check **Include in GLB** on every exported object, including cameras, armatures and empty pose markers. Alt-click the checkbox for the selected objects. Keep their collections selectable in the active view layer.
-2. Keep the artist UVs. Create **Bake0** for the atlas and optionally **Bake1** for lighting or a second state, in that order. Use the Cycles workflow below or pack images from an existing bake.
+2. Keep the artist UVs. Create **Bake0** for the atlas and optionally **Bake1** for lighting or a second state, in that order. Use the baking workflow below or pack images from an existing bake.
 3. Create a normal Blender material for each set. For example, **TS.brass** exports as **brass**. Connect the baked images through named UV Map nodes. Its viewport color, metallic and roughness define the flat GLB material. Enable **Export 16-bit Bake0 UVs** to halve the storage used by Bake0 coordinates in the GLB. Both U and V must stay within 0–1 or export fails. Leave it off for tiling outside that range or to retain 32-bit float precision.
 4. On each original material, choose its baked material in the sidebar. This mapping applies everywhere the source material is shared. Make an independent copy of a source material for faces that use a different set.
 5. **Toggle Baked Preview** uses object slots to display the baked material. Material Preview shows the node graph. Solid shading with Material color shows the GLB colors. Toggle back before editing slots or source shaders. This requires data-linked source slots.
@@ -15,10 +15,10 @@ UV layout, channel packing, mobile variants and game-specific shaders remain sep
 
 ## Bake directly into a set
 
-The image is the recipe. Its size controls the bake resolution. Its **Cycles pass** and optional **Exclude** collection are saved in the blend. Existing maps default to **Keep existing**, including externally baked images.
+The image is the recipe. Its size controls the bake resolution. Its **Bake method** and optional **Exclude** collection are saved in the blend. Existing maps default to **Keep existing**, including externally baked images.
 
 1. In the baked material, connect a **UV Map** node named for the UV layer (`Bake0` or `Bake1`) directly to each destination **Image Texture** vector input. Keep the shader's original texture coordinates on the source materials. Arrange non-overlapping islands for all receivers of each atlas before baking.
-2. Under **Texture Sets → Cycles baking**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
+2. Under **Texture Sets → Bake maps**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
 3. Set samples and bake margin in Blender. Save the blend, then use **Bake** for one image or **Bake Set** for all enabled images on that material. Keep all receiving meshes selectable and renderable. The active view layer, frame, lights and world come from the saved scene.
 4. Inspect with **Toggle Baked Preview**. Undo to reject the result or save to keep it. Pack or save any painted edits before rebaking. The worker reads the last saved file even in background mode.
 
@@ -27,6 +27,15 @@ The image is the recipe. Its size controls the bake resolution. Its **Cycles pas
 **Shared atlases.** All included meshes whose set points to the same image participate, even across different set materials. All references must agree on the bake UV. Other material slots use temporary scratch targets. A partial rebake of one object on a shared sheet would erase the other islands, so membership comes from the material links rather than the viewport selection.
 
 Each pass runs in a fresh background Blender copy. The interface waits for completion. Only after all passes succeed does the add-on swap in new packed images. The original files stay on disk. Float, light and combined results use EXR. Other results use PNG. The old files are never overwritten automatically. Leave custom channel packs and encoded game lightmaps on **Keep existing** unless you have a separate conversion step.
+
+### Transfer existing bakes
+
+For an existing set of baked image textures, choose **Transfer base color**, **Transfer normals** or **Transfer roughness + metal**. These methods copy full texture tiles, including pixels outside the mesh islands. Use Cycles when lighting, procedural shaders or the UV layout have changed in a way that requires shading the surface again.
+
+- The source material must use a Principled BSDF connected to Surface. Connect the source images directly, through a tangent Normal Map for normals or through RGB Separate Color for packed scalar channels. Input coordinates can use a UV Map, the active render UVs or an identity Mapping node.
+- The destination UVs must scale and offset the source UVs into integer pixel rectangles. Use positive scales, no rotation or wrapping. The scene bake margin extends the edge pixels on all four sides. Leave that space free around each tile. A shared source tile can be used by multiple meshes.
+- The transfer filters the encoded RGB values with Lanczos-3, normalizes resized normals, and writes white, roughness and metallic into R, G and B respectively. Outputs are 8-bit RGB PNGs. Source images must be opaque, file-backed (packed is fine), and either byte images or 16-bit PNGs. Use **Keep existing** for cutouts and custom channel encodings.
+- Set `image.ts_pass` to `TRANSFER_COLOR`, `TRANSFER_NORMAL` or `TRANSFER_MR` to configure this from Python. For example, a 2048² atlas with 1024² tiles and 8 px margins uses 1008² interiors. The lower left tile maps each source UV component to `(8 + 1008 * uv) / 2048`. Save the recipe, then use **Bake Set**.
 
 ### Python / MCP
 
@@ -61,6 +70,7 @@ node scripts/blender-addons.mjs validate
 node scripts/blender-addons.mjs build texture-sets
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_transfer.py
 ```
 
 The tests check failed exports and bakes, light exclusion, shared UV atlases, preview restoration and packed images after reopening.
