@@ -41,5 +41,6 @@ jobs:
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_native.py
+      - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_custom.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_transfer.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_atlas.py

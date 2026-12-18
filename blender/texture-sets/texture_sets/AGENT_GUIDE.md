@@ -38,8 +38,39 @@ The example chooses object-space normals. Match the actual shader's conventions.
 - By default, `ts_contribute=False` and the image's `ts_exclude` collection suppress lighting contributions while allowing receivers to be baked. Pass `contributors=False` to manage visibility yourself. Pass `uv_layer=` to prepare for a custom UV mapping.
 - Check each receiver's pixels and preview the result before replacing shared links. The native helper leaves linking, packing and saving to the caller. Sidebar presets instead read the saved scene in a background copy and swap in packed results. A GLB export reads the saved file.
 
-## Preserve a reusable procedure
+## Save and replay a custom image procedure
 
-When a custom procedure should travel with the scene, store its reviewed Python source in an internal Blender Text block, for example `bake_TS.props.py`. Include the intended set, input images, UVs and output handling in the script. Check existing `bpy.data.texts` before creating or replacing anything. Keep automatic execution disabled and save the working blend when requested.
+Use **Custom script** when an image needs project-specific Python. Each destination stores a pointer to a local, internal Blender Text block. Multiple destinations can share a script. Inspect existing assignments and source with `image.ts_bake_script` and `text.as_string()` before editing. Never execute unfamiliar code just because a scene contains it.
 
-This is a naming convention. The extension does not record arbitrary Python calls, associate scripts automatically, or track freshness. Inspect embedded code before running it and only execute trusted procedures within the user's requested scope.
+For example, this Text computes each pixel's distance from the center of the atlas in UV units. Use a **Non-Color** image, preferably float for numerical data.
+
+```python
+def bake(context):
+    import numpy as np
+
+    width, height = context.image.size
+    x = (np.arange(width, dtype='f4') + 0.5) / width - 0.5
+    y = (np.arange(height, dtype='f4') + 0.5) / height - 0.5
+    rgba = np.ones((height, width, 4), dtype='f4')
+    rgba[:, :, :3] = np.hypot(y[:, None], x)[..., None]
+    context.image.pixels.foreach_set(rgba.ravel())
+    context.image.update()
+```
+
+To assign the reviewed source above, use the destination from the inventory and a string containing the complete Python code.
+
+```python
+text = bpy.data.texts.new("bake_distance.py")
+text.use_module = False
+text.write(python_source)
+image.ts_bake_script = text
+image.ts_pass = 'CUSTOM'
+```
+
+Save the working blend before running. After reviewing the exact script and obtaining permission to run it, call `bpy.ops.texture_sets.bake(image_name=image.name, allow_scripts=True)`. For a set or all sets this flag authorizes **every** custom script in that request. Inspect every assignment first. A worker runs Python with normal user permissions, including file and network access.
+
+- `context.image` is the fresh output. Write pixels into it and finish synchronously. The extension handles saving, packing and relinking. `context.source` is the configured destination from the saved scene. Inspect its name, settings and custom properties for inputs.
+- `context.receivers`, `context.materials` and `context.uv_layer` describe the shared atlas. Use `bpy.context` for Blender's own scene context.
+- To run a native bake, set the required render engine, then use `with context.prepare():` around `bpy.ops.object.bake(..., uv_layer=context.uv_layer)`. This optional helper binds the output and applies contribution settings. It accepts `select=False` and `contributors=False`. Direct pixel procedures choose their own inputs.
+- Each script runs once per distinct destination in a separate copy of the saved scene. Do not rely on execution order or edits from other scripts. Failures leave the artist's map links unchanged. External side effects cannot be rolled back.
+- After success, re-read the destination from its material node. The replacement keeps its script reference. Inspect the pixels before saving. The extension does not track when scripts or inputs become stale.

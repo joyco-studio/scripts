@@ -82,6 +82,15 @@ For repeatable jobs, choose a preset on the image. Its size controls the bake re
 
 Each pass runs in a fresh background Blender copy. The interface waits for completion. Only after all passes succeed does the add-on swap in new packed images. The original files stay on disk. Float, light and combined results use EXR. Other results use PNG. The old files are never overwritten automatically. Leave custom channel packs and encoded game lightmaps on **Keep existing** unless you have a separate conversion step.
 
+### Custom scripts stored in the blend
+
+1. In Blender's Text Editor, create an internal Text block defining `def bake(context):`. Leave **Register** off. See the [distance map example and Python API](texture_sets/AGENT_GUIDE.md#save-and-replay-a-custom-image-procedure).
+2. On a destination image in **Texture Sets → Bake presets**, choose **Custom script** and select the Text. **Open Script** shows it in the Text Editor. Save the blend.
+3. Choose **Run Script**, **Bake Set** or **Run All Bake Presets**. Review every script listed before approving. The extension never runs these scripts on file open. **Only run trusted code.** The temporary Blender process has access to your files and can run commands on your computer.
+4. Inspect the packed result and save to keep it. The script stays attached to the replacement image. Several images can share one Text. A shared destination runs once per batch.
+
+Scripts write to a fresh `context.image` using Python, NumPy or Blender's baker. Use **Non-Color** for data and **Channel Packed** for independent RGBA values. Choose float images for values outside 0–1. A failed batch leaves the original map links in place. Files or other resources modified directly by a script are outside this rollback.
+
 ### Transfer existing bakes
 
 For an existing set of baked image textures, choose **Transfer base color**, **Transfer normals** or **Transfer roughness + metal**. These methods copy full texture tiles, including pixels outside the mesh islands. Use Cycles when lighting, procedural shaders or the UV layout have changed in a way that requires shading the surface again.
@@ -133,7 +142,7 @@ light.ts_pass = 'LIGHT'
 light.ts_exclude = bpy.data.collections["Movable"]
 ```
 
-After saving the recipe, run one of these operators. Preview before saving the resulting images.
+After saving the recipe, run one of these operators. Requests containing custom scripts require explicit approval with `allow_scripts=True` after reviewing all selected scripts. Preview before saving the resulting images.
 
 ```python
 bpy.ops.texture_sets.bake(image_name="desk_light.exr")
@@ -152,6 +161,7 @@ node scripts/blender-addons.mjs validate
 node scripts/blender-addons.mjs build texture-sets
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_native.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_custom.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_transfer.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_atlas.py
