@@ -158,9 +158,11 @@ class TS_PT_sets(bpy.types.Panel):
                         layout.prop(mat.ts_set, "diffuse_color", text="GLB color")
                         uv = layout.column(align=True)
                         uv.prop(mat.ts_set, "ts_u16")
-                        uv.label(text="Halves Bake0 UV storage.")
-                        uv.label(text="Export fails outside 0–1." if mat.ts_set.ts_u16
-                                 else "Use only for UVs within 0–1.")
+                        hint = uv.column(align=True)
+                        hint.scale_y = 0.75
+                        hint.label(text="Halves Bake0 UV storage.")
+                        hint.label(text="Export fails outside 0–1." if mat.ts_set.ts_u16
+                                   else "Use only for UVs within 0–1.")
                 layout.label(text="Export UVs: Bake0, Bake1 (optional)")
         layout.operator("texture_sets.preview")
         layout.operator("export_scene.texture_sets")
