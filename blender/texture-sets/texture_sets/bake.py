@@ -1,0 +1,255 @@
+"""A bake recipe lives on the atlas image. Only the worker edits source shaders."""
+from pathlib import Path
+import sys
+import tempfile
+
+import bpy
+from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
+
+
+def properties():
+    bpy.types.Object.ts_contribute = BoolProperty(
+        name="Contribute to bakes", default=True,
+        description="Disable for movable props that receive lighting but must leave no shadow behind",
+    )
+    bpy.types.Image.ts_exclude = PointerProperty(
+        type=bpy.types.Collection, name="Exclude contributors",
+        description="Exclude this collection and its children from this map's lighting",
+    )
+    bpy.types.Image.ts_pass = EnumProperty(name="Bake method", items=[
+        ('KEEP', "Keep existing", "Leave this image untouched"),
+        ('BASE_COLOR', "Base color", "Principled base color including metals, without lighting"),
+        ('COLOR', "Diffuse color", "Diffuse albedo without lighting"),
+        ('LIGHT', "Diffuse light", "Direct and indirect diffuse lighting without albedo"),
+        ('COMBINED', "Combined", "Use the scene's combined bake settings"),
+        ('NORMAL', "Normal", "Tangent-space normals"),
+        ('ROUGHNESS', "Roughness", "Surface roughness"),
+        ('EMIT', "Emission", "Shader emission"),
+        ('AO', "Ambient occlusion", "Ambient occlusion"),
+    ])
+
+
+def nodes(material):
+    if material.node_tree:
+        for node in material.node_tree.nodes:
+            if node.type == 'TEX_IMAGE' and node.image:
+                yield node
+
+
+def draw(layout, material):
+    header, body = layout.panel("texture_sets.bake", default_closed=True)
+    header.label(text="Cycles baking")
+    if body:
+        images = dict.fromkeys(node.image for node in nodes(material))
+        if not images:
+            body.label(text="Add an Image Texture to the set")
+            return
+        for image in images:
+            body.label(text=image.name, icon='IMAGE_DATA')
+            row = body.row(align=True)
+            row.prop(image, "ts_pass", text="")
+            if image.ts_pass != 'KEEP':
+                row.operator("texture_sets.bake", text="Bake").image_name = image.name
+                body.prop(image, "ts_exclude", text="Exclude")
+        if any(i.ts_pass != 'KEEP' for i in images):
+            body.operator("texture_sets.bake", text="Bake Set").material_name = material.name
+
+
+def bindings(scene, image):
+    sets = {mat.ts_set for obj in scene.objects if obj.ts_include and obj.type == 'MESH'
+            for mat in obj.data.materials if mat and mat.ts_set}
+    return [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
+
+
+def plan(scene, image):
+    links = bindings(scene, image)
+    if not links or image.ts_pass == 'KEEP':
+        raise ValueError("Choose a bake pass on an included texture set")
+    if any(not mat.is_editable for mat, _ in links):
+        raise ValueError("Make the baked materials local before baking")
+    layers = set()
+    for mat, node in links:
+        vector = node.inputs["Vector"]
+        source = vector.links[0].from_node if vector.is_linked else None
+        if not source or source.type != 'UVMAP' or source.uv_map not in {'Bake0', 'Bake1'}:
+            raise ValueError(f"{mat.name}: connect Bake0 or Bake1 directly to {node.name}")
+        layers.add(source.uv_map)
+    if len(layers) != 1:
+        raise ValueError("All materials sharing this atlas must use the same bake UV")
+    uv = layers.pop()
+    targets = {mat for mat, _ in links}
+    receivers = []
+    for obj in scene.objects:
+        if obj.type != 'MESH' or not obj.ts_include:
+            continue
+        if not any(m and m.ts_set in targets for m in obj.data.materials):
+            continue
+        if uv not in obj.data.uv_layers:
+            raise ValueError(f"{obj.name}: missing {uv}")
+        receivers.append(obj)
+    return links, receivers, uv
+
+
+def bake_maps(images):
+    """Stage all maps before changing any links. Each pass starts with the saved scene."""
+    from . import run_copy
+
+    if not bpy.data.is_saved or (not bpy.app.background and bpy.data.is_dirty):
+        raise ValueError("Save the recipe and scene before baking")
+    images = list(dict.fromkeys(images))
+    if not images:
+        raise ValueError("Select at least one Cycles pass")
+    jobs = {}
+    for image in images:
+        if image.is_dirty or image.source not in {'FILE', 'GENERATED'} or not all(image.size):
+            raise ValueError(f"{image.name}: use a saved or packed, single-image target")
+        links, _, _ = plan(bpy.context.scene, image)
+        ext = '.exr' if image.is_float or image.ts_pass in {'LIGHT', 'COMBINED'} else '.png'
+        name = Path(bpy.path.basename(image.filepath) or image.name).with_suffix(ext).name
+        if name in jobs:
+            raise ValueError(f"Duplicate bake output {name}")
+        jobs[name] = (image, links)
+
+    staged = {}
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            for name, (image, links) in jobs.items():
+                output = Path(folder) / ("atlas" + Path(name).suffix)
+                run_copy(Path(bpy.data.filepath), "bake.py", output, image.name, bpy.context.view_layer.name)
+                result = bpy.data.images.load(str(output), check_existing=False)
+                staged[image] = result
+                result.colorspace_settings.name = color_space(image)
+                if tuple(result.size) != tuple(image.size):
+                    raise ValueError("Unexpected bake dimensions")
+                result.pack()
+                if not result.packed_file:
+                    raise ValueError("Could not pack the bake")
+                result.filepath_raw = "//TextureSets/" + name
+                result.name = name
+                result.ts_pass = image.ts_pass
+                result.ts_exclude = image.ts_exclude
+        for image, links in jobs.values():
+            for _, node in links:
+                node.image = staged[image]
+    except Exception:
+        for image, links in jobs.values():
+            for _, node in links:
+                if node.image != image:
+                    node.image = image
+        for result in staged.values():
+            bpy.data.images.remove(result)
+        raise
+    return list(staged.values())
+
+
+def color_space(image):
+    if image.ts_pass in {'LIGHT', 'NORMAL', 'ROUGHNESS', 'AO'}:
+        return 'Non-Color'
+    if image.ts_pass == 'COMBINED':
+        return 'Linear Rec.709'
+    return image.colorspace_settings.name
+
+
+class TS_OT_bake(bpy.types.Operator):
+    bl_idname = "texture_sets.bake"
+    bl_label = "Bake Texture Set Map"
+    bl_options = {'UNDO'}
+    image_name: StringProperty(options={'SKIP_SAVE'})
+    material_name: StringProperty(options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        try:
+            if self.material_name:
+                material = bpy.data.materials[self.material_name]
+                results = bake_maps(n.image for n in nodes(material) if n.image.ts_pass != 'KEEP')
+            else:
+                results = bake_maps([bpy.data.images[self.image_name]])
+        except (OSError, KeyError, ValueError, RuntimeError) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"Packed {len(results)} map(s). Preview before saving")
+        return {'FINISHED'}
+
+
+def base_color(tree, name):
+    output = tree.get_output_node('CYCLES')
+    links = output.inputs['Surface'].links if output else ()
+    if not links or links[0].from_node.type != 'BSDF_PRINCIPLED':
+        raise ValueError(f"{name}: Base color requires a Principled BSDF connected to Surface")
+    color = links[0].from_node.inputs['Base Color']
+    emit = tree.nodes.new("ShaderNodeEmission")
+    if color.is_linked:
+        tree.links.new(color.links[0].from_socket, emit.inputs['Color'])
+    else:
+        emit.inputs['Color'].default_value = color.default_value
+    tree.links.new(emit.outputs[0], output.inputs['Surface'])
+
+
+def worker(scene_name, output, image_name, layer_name):
+    properties()
+    bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material)
+    bpy.types.Object.ts_include = BoolProperty()
+    scene = bpy.data.scenes[scene_name]
+    bpy.context.window.scene = scene
+    layer = scene.view_layers[layer_name]
+    bpy.context.window.view_layer = layer
+    scene.render.engine = 'CYCLES'
+    image = bpy.data.images[image_name]
+    links, receivers, uv = plan(scene, image)
+    targets = {mat for mat, _ in links}
+    excluded = set(image.ts_exclude.all_objects) if image.ts_exclude else set()
+    for obj in scene.objects:
+        if obj.get("ts_preview"):
+            for slot in obj.material_slots:
+                slot.link = 'DATA'
+        if not obj.ts_contribute or obj in excluded:
+            if obj not in receivers:
+                obj.hide_render = True
+            else:
+                for ray in ('shadow', 'diffuse', 'glossy', 'transmission', 'volume_scatter'):
+                    setattr(obj, 'visible_' + ray, False)
+    for obj in layer.objects:
+        obj.select_set(False)
+    atlas = bpy.data.images.new("Bake result", *image.size, float_buffer=output.endswith('.exr'))
+    atlas.colorspace_settings.name = color_space(image)
+    scratch = bpy.data.images.new("Other slots", 8, 8)
+    prepared = set()
+    for obj in receivers:
+        if obj.name not in layer.objects or obj.hide_render:
+            raise ValueError(f"{obj.name}: enable receiver in this render layer")
+        obj.hide_set(False)
+        obj.select_set(True)
+        if not obj.select_get():
+            raise ValueError(f"{obj.name}: enable selection")
+        for slot in obj.material_slots:
+            mat = slot.material
+            if not mat or slot.link != 'DATA' or not mat.node_tree:
+                raise ValueError(f"{obj.name}: use data-linked shader materials")
+            if mat in prepared:
+                continue
+            prepared.add(mat)
+            tree = mat.node_tree
+            if image.ts_pass == 'BASE_COLOR' and mat.ts_set in targets:
+                base_color(tree, mat.name)
+            node = tree.nodes.new("ShaderNodeTexImage")
+            node.image = atlas if mat.ts_set in targets else scratch
+            tree.nodes.active = node
+    layer.objects.active = receivers[0]
+    kind = 'EMIT' if image.ts_pass == 'BASE_COLOR' else image.ts_pass
+    options = {}
+    if image.ts_pass in {'COLOR', 'LIGHT'}:
+        options['pass_filter'] = {'COLOR'} if image.ts_pass == 'COLOR' else {'DIRECT', 'INDIRECT'}
+    status = bpy.ops.object.bake(
+        type='DIFFUSE' if options else kind, **options, uv_layer=uv,
+        target='IMAGE_TEXTURES', use_clear=True, use_selected_to_active=False,
+        normal_space='TANGENT', margin=scene.render.bake.margin, margin_type=scene.render.bake.margin_type,
+    )
+    if status != {'FINISHED'} or not atlas.is_dirty:
+        raise ValueError("Cycles did not write the atlas")
+    atlas.file_format = 'OPEN_EXR' if output.endswith('.exr') else 'PNG'
+    atlas.filepath_raw = output
+    atlas.save()
+
+
+if __name__ == "__main__" and bpy.app.background:
+    worker(*sys.argv[sys.argv.index("--") + 1:])

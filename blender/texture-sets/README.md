@@ -3,7 +3,7 @@
 Install the ZIP with **Preferences → Add-ons → Install from Disk**. Open the **Texture Sets** tab in the 3D View sidebar.
 
 1. Check **Include in GLB** on every exported object, including cameras, armatures and empty pose markers. Alt-click the checkbox for the selected objects. Keep their collections selectable in the active view layer.
-2. Keep the artist UVs. Create **Bake0** for the atlas and optionally **Bake1** for lighting or a second state, in that order. Bake with your normal Blender tools. Pack the finished images in the file.
+2. Keep the artist UVs. Create **Bake0** for the atlas and optionally **Bake1** for lighting or a second state, in that order. Use the Cycles workflow below or pack images from an existing bake.
 3. Create a normal Blender material for each set. For example, **TS.brass** exports as **brass**. Connect the baked images through named UV Map nodes. Its viewport color, metallic and roughness define the flat GLB material. Enable **Export 16-bit Bake0 UVs** to halve the storage used by Bake0 coordinates in the GLB. Both U and V must stay within 0–1 or export fails. Leave it off for tiling outside that range or to retain 32-bit float precision.
 4. On each original material, choose its baked material in the sidebar. This mapping applies everywhere the source material is shared. Make an independent copy of a source material for faces that use a different set.
 5. **Toggle Baked Preview** uses object slots to display the baked material. Material Preview shows the node graph. Solid shading with Material color shows the GLB colors. Toggle back before editing slots or source shaders. This requires data-linked source slots.
@@ -11,7 +11,46 @@ Install the ZIP with **Preferences → Add-ons → Install from Disk**. Open the
 
 Export reads the saved file. A background Blender process works on a temporary sibling copy so relative paths still resolve. The UI waits for it to finish. The add-on replaces the chosen GLB only after it checks the output. It never saves the artist file. A headless export reads the disk version even if there are changes in memory.
 
-The add-on does not unwrap, bake, generate mobile variants or reproduce runtime shaders. The GLB export applies modifiers, includes cameras, custom attributes, skins and sampled animation, and omits morph targets. Use the normal exporter for assets needing other settings.
+UV layout, channel packing, mobile variants and game-specific shaders remain separate. The GLB export applies modifiers, includes cameras, custom attributes, skins and sampled animation, and omits morph targets. Use the normal exporter for assets needing other settings.
+
+## Bake directly into a set
+
+The image is the recipe. Its size controls the bake resolution. Its **Cycles pass** and optional **Exclude** collection are saved in the blend. Existing maps default to **Keep existing**, including externally baked images.
+
+1. In the baked material, connect a **UV Map** node named for the UV layer (`Bake0` or `Bake1`) directly to each destination **Image Texture** vector input. Keep the shader's original texture coordinates on the source materials. Arrange non-overlapping islands for all receivers of each atlas before baking.
+2. Under **Texture Sets → Cycles baking**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
+3. Set samples and bake margin in Blender. Save the blend, then use **Bake** for one image or **Bake Set** for all enabled images on that material. Keep all receiving meshes selectable and renderable. The active view layer, frame, lights and world come from the saved scene.
+4. Inspect with **Toggle Baked Preview**. Undo to reject the result or save to keep it. Pack or save any painted edits before rebaking. The worker reads the last saved file even in background mode.
+
+**Movable props.** Leave **Include in GLB** on for the headphones. Turn off **Contribute to bakes** on them, or put them in a collection and choose that collection in **Exclude** on just the desk lightmap. Bake the desk and headphones. The desk gets no permanent headphone shadow. The headphones receive light on their own map. If both use the same map, both are baked together with the excluded prop's secondary ray visibility disabled. Excluding a receiver also disables its own shadowing. Lights and occluders can contribute without being exported.
+
+**Shared atlases.** All included meshes whose set points to the same image participate, even across different set materials. All references must agree on the bake UV. Other material slots use temporary scratch targets. A partial rebake of one object on a shared sheet would erase the other islands, so membership comes from the material links rather than the viewport selection.
+
+Each pass runs in a fresh background Blender copy. The interface waits for completion. Only after all passes succeed does the add-on swap in new packed images. The original files stay on disk. Float, light and combined results use EXR. Other results use PNG. The old files are never overwritten automatically. Leave custom channel packs and encoded game lightmaps on **Keep existing** unless you have a separate conversion step.
+
+### Python / MCP
+
+Use the same persistent Blender properties as the sidebar. For example, with an existing target set and prepared UVs, configure a recipe on a working copy.
+
+```python
+import bpy
+
+prop = bpy.data.objects["Headphones"]
+prop.ts_include = True
+prop.ts_contribute = False
+prop.data.materials[0].ts_set = bpy.data.materials["TS.props"]
+light = bpy.data.images["desk_light.exr"]
+light.ts_pass = 'LIGHT'
+light.ts_exclude = bpy.data.collections["Movable"]
+```
+
+After saving the recipe, run one of these operators. Preview before saving the resulting images.
+
+```python
+bpy.ops.texture_sets.bake(image_name="desk_light.exr")
+# Or bake all configured maps on a set
+bpy.ops.texture_sets.bake(material_name="TS.props")
+```
 
 ## Development
 
@@ -21,6 +60,7 @@ From the repository root, run these commands with Blender on PATH.
 node scripts/blender-addons.mjs validate
 node scripts/blender-addons.mjs build texture-sets
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
 ```
 
-The test deliberately fails one export and checks that both the input and previous output survive.
+The tests check failed exports and bakes, light exclusion, shared UV atlases, preview restoration and packed images after reopening.

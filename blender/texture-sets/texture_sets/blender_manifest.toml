@@ -2,7 +2,7 @@ schema_version = "1.0.0"
 id = "texture_sets"
 version = "0.2.0"
 name = "Texture Sets"
-tagline = "Preview baked materials and export color-coded GLBs"
+tagline = "Bake and preview texture sets, then export color-coded GLBs"
 maintainer = "JOYCO"
 type = "add-on"
 tags = ["Scene", "Import-Export", "Pipeline"]
@@ -10,4 +10,4 @@ blender_version_min = "5.1.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Copy the saved scene and write the chosen GLB"
+files = "Copy saved scenes and write baked maps, GLBs and ZIP files"
