@@ -47,6 +47,14 @@ ln -s "$PWD/compare_merge" ~/Library/Application\ Support/Blender/5.3/extensions
    - **Solo** hides everything the row doesn't affect and frames it (each row you pick while Solo is on is framed too, like View Selected). Switching Show or the row's version keeps the view still so you see the change in place, and only re-frames when the version now shown is out of view; **Frame** zooms to it; **Flip** switches the row.
 6. Check the **Merge** panel: everything the merge will do, grouped into Update, Rename, Add and Remove, with a count per type and what changed on each row, or for a Mixed row what comes from where (click one to select it in the list). Then **Merge into This File**. Ctrl+Z undoes the whole merge and brings your picks back.
 
+## Embedded scripts and Text blocks
+
+Filter by **Texts** to compare whole Blender Text blocks, including embedded Python. A content hash flags edits. The **Register** flag and external file path are compared separately. Identical content and settings under a new name count as a rename when the match is unique.
+
+For Texture Sets, the **Image** row shows a changed **bake script** assignment. The **Text** row shows changes to the script itself and lists the images using it. Pick the image and script independently. To bring in a newly assigned script that exists only in the incoming file, choose **Add** on its Text row too. Skipping it leaves the incoming image without that script. Removing a Text clears references to it.
+
+Comparison does not run Text blocks. Review scripts before merging, especially if **Register** is enabled. Blender may execute registered scripts when reopening a trusted file.
+
 ## The preview never touches the file
 
 Blender doesn't record when anything changed, so the tool can't tell which version is newer; you decide by looking. Looking has to be safe:
@@ -71,7 +79,7 @@ Exit code: 0 identical, 1 error, 2 the files differ (like `git diff --exit-code`
 ## Limits
 
 - Two-way diff: without a common ancestor the tool can't tell which side changed something, only that it differs. A three-way mode (pick a base file, auto-take one-sided changes, flag conflicts) is the natural next step.
-- Field picks need the same structure on both sides. Whole row only: a mesh whose topology differs (vertex, edge or face count, or vertex order: UVs and positions only fit their own geometry), vertex weights and vertex groups, a material or world whose node wiring changed (links, sockets, nodes added or removed), an object whose modifier or constraint stack changed (added, removed, reordered or retyped; their other units stay pickable), drivers, list values (color ramp stops, constraint targets…), a node input that only one side's node settings show, and object type changes. Images, actions, node groups, armatures, curves, collections and scene settings are always whole rows.
+- Field picks need the same structure on both sides. Whole row only: a mesh whose topology differs (vertex, edge or face count, or vertex order: UVs and positions only fit their own geometry), vertex weights and vertex groups, a material or world whose node wiring changed (links, sockets, nodes added or removed), an object whose modifier or constraint stack changed (added, removed, reordered or retyped; their other units stay pickable), drivers, list values (color ramp stops, constraint targets…), a node input that only one side's node settings show, and object type changes. Images, Text blocks, actions, node groups, armatures, curves, collections and scene settings are always whole rows.
 - Node inputs and settings are picked one by one rather than per node: with the wiring unchanged, any combination is a valid tree.
 - Entities are matched by name; renames are detected only when the content is identical. What refers to a renamed data-block (material slots, a mesh's materials, a collection's objects…) reads it under its current name, so a rename is one row, not one per user.
 - Images are compared by file name and content, not folder: the two files can sit in different folders and reach the same texture by different relative paths, or each have their own copy of it.
