@@ -160,6 +160,7 @@ class TS_PT_sets(bpy.types.Panel):
                         uv.prop(mat.ts_set, "ts_u16")
                         hint = uv.column(align=True)
                         hint.scale_y = 0.75
+                        hint.active = False
                         hint.label(text="Halves Bake0 UV storage.")
                         hint.label(text="Export fails outside 0–1." if mat.ts_set.ts_u16
                                    else "Use only for UVs within 0–1.")
