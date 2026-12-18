@@ -1,4 +1,5 @@
 """Run with blender -b --factory-startup --python-exit-code 1 -P test_export.py"""
+from hashlib import sha256
 import json
 from pathlib import Path
 import struct
@@ -32,6 +33,8 @@ def test_export(folder):
     glb = output.read_bytes()
     length = struct.unpack_from("<I", glb, 12)[0]
     doc = json.loads(glb[20:20 + length])
+    assert doc["asset"]["extras"]["joyco"] == {
+        "schema": "joyco.texture-sets", "version": 1, "blendHash": sha256(before).hexdigest()[:12]}
     assert not doc.get("images") and not doc.get("textures")
     assert [m["name"] for m in doc["materials"]] == ["shared"]
     assert doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == [0.25, 0.5, 1, 1]

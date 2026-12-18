@@ -9,7 +9,6 @@ and UV layers. Use Blender directly or temporarily bind a shared image with
 Run synchronously. See help(prepare) for selection and contribution options.
 Sidebar presets are optional. Only the caller decides when to pack or save.
 """
-import json
 from pathlib import Path
 import shutil
 import struct
@@ -18,7 +17,7 @@ import tempfile
 from zipfile import ZipFile
 
 import bpy
-from . import bake, custom
+from . import bake, bundle, custom, manifest
 from .targets import bindings, prepare
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
@@ -54,13 +53,7 @@ def export_copy(source, target):
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         output = Path(folder) / "scene.glb"
         run_copy(source, "worker.py", output)
-        with output.open("rb") as stream:
-            magic, version, size, length, kind = struct.unpack("<4sIII4s", stream.read(20))
-            if (magic, version, size, kind) != (b"glTF", 2, output.stat().st_size, b"JSON"):
-                raise ValueError("Incomplete GLB")
-            doc = json.loads(stream.read(length))
-        if not doc.get("meshes") or doc.get("images") or doc.get("textures"):
-            raise ValueError("Expected a mesh export without textures")
+        manifest.read_glb(output)
         output.replace(target)
 
 
@@ -77,6 +70,40 @@ class TS_OT_export(bpy.types.Operator, ExportHelper):
         try:
             export_copy(Path(bpy.data.filepath), Path(bpy.path.abspath(self.filepath)))
         except (OSError, ValueError, struct.error) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+def export_bundle(source, target):
+    if target.suffix.lower() != ".zip" or target.is_symlink():
+        raise ValueError("Choose a regular .zip output file")
+    with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+        root = Path(folder) / "bundle"
+        root.mkdir()
+        glb = root / (source.stem + ".glb")
+        run_copy(source, "worker.py", glb, source.name)
+        output = Path(folder) / "bundle.zip"
+        with ZipFile(output, 'w') as archive:
+            for path in sorted(root.rglob('*')):
+                if path.is_file():
+                    archive.write(path, path.relative_to(root).as_posix())
+        output.replace(target)
+
+
+class TS_OT_bundle(bpy.types.Operator, ExportHelper):
+    bl_idname = "texture_sets.bundle"
+    bl_label = "Export GLB + Maps + Manifest (.zip)"
+    filename_ext = ".zip"
+    filter_glob: StringProperty(default="*.zip", options={'HIDDEN'})
+
+    def execute(self, context):
+        if not bpy.data.is_saved or (not bpy.app.background and bpy.data.is_dirty):
+            self.report({'ERROR'}, "Save your artist file before exporting")
+            return {'CANCELLED'}
+        try:
+            export_bundle(Path(bpy.data.filepath), Path(bpy.path.abspath(self.filepath)))
+        except (OSError, ValueError, struct.error, RuntimeError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         return {'FINISHED'}
@@ -180,6 +207,7 @@ class TS_PT_sets(bpy.types.Panel):
                     if mat.ts_set:
                         layout.prop(mat.ts_set, "diffuse_color", text="GLB color")
                         bake.draw(layout, mat.ts_set)
+                        bundle.draw(layout, mat.ts_set)
                         uv = layout.column(align=True)
                         uv.prop(mat.ts_set, "ts_u16")
                         hint = uv.column(align=True)
@@ -193,17 +221,20 @@ class TS_PT_sets(bpy.types.Panel):
         layout.operator("texture_sets.preview")
         layout.operator("export_scene.texture_sets")
         layout.operator("texture_sets.maps")
+        layout.operator("texture_sets.bundle")
 
 
 def menu(self, context):
     self.layout.operator("export_scene.texture_sets")
+    self.layout.operator("texture_sets.bundle")
 
 
-classes = (custom.TS_OT_open_script, bake.TS_OT_bake, TS_OT_export, TS_OT_maps, TS_OT_preview, TS_PT_sets)
+classes = (custom.TS_OT_open_script, bake.TS_OT_bake, TS_OT_export, TS_OT_bundle, TS_OT_maps, TS_OT_preview, TS_PT_sets)
 
 
 def register():
     bake.properties()
+    bundle.properties()
     bpy.types.Material.ts_u16 = BoolProperty(
         name="Export 16-bit Bake0 UVs",
         description=(
@@ -226,6 +257,8 @@ def unregister():
     bpy.types.TOPBAR_MT_file_export.remove(menu)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+    del bpy.types.ShaderNodeTexImage.ts_map_role
+    del bpy.types.ShaderNodeTexImage.ts_set_name
     del bpy.types.Object.ts_contribute
     del bpy.types.Image.ts_bake_script
     del bpy.types.Image.ts_pass

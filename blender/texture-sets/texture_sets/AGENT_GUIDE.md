@@ -74,3 +74,9 @@ Save the working blend before running. After reviewing the exact script and obta
 - To run a native bake, set the required render engine, then use `with context.prepare():` around `bpy.ops.object.bake(..., uv_layer=context.uv_layer)`. This optional helper binds the output and applies contribution settings. It accepts `select=False` and `contributors=False`. Direct pixel procedures choose their own inputs.
 - Each script runs once per distinct destination in a separate copy of the saved scene. Do not rely on execution order or edits from other scripts. Failures leave the artist's map links unchanged. External side effects cannot be rolled back.
 - After success, re-read the destination from its material node. The replacement keeps its script reference. Inspect the pixels before saving. The extension does not track when scripts or inputs become stale.
+
+## Export a JOYCO texture set bundle
+
+Inspect `row.node.ts_map_role` and `row.node.ts_set_name` for mapped nodes in `ts.bindings()`. Set the role to `color`, `orm`, `normal`, `lightmap` or `SKIP`. `AUTO` recognizes an exact map label or a supported bake preset. Each set uses one directly connected UV Map (Bake0 or Bake1). Names default to the GLB slot without `TS.`, with `-bake1` for the second UV when both are used. Override per node to share sets or keep stable names across atlas changes.
+
+After saving and packing, run `bpy.ops.texture_sets.bundle(filepath="/path/to/studio.zip")`. The worker reads the saved file. Inspect `manifest.json`, the GLB and the maps. Keep slot names and texture set names independent. Application code owns material choices and per-object variants. After changing map paths or grouping, run the bundled `manifest.py` validator on the unpacked manifest.

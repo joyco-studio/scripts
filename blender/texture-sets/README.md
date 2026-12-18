@@ -13,6 +13,28 @@ Export reads the saved file. A background Blender process works on a temporary s
 
 UV layout, channel packing, mobile variants and game-specific shaders remain separate. The GLB export applies modifiers, includes cameras, custom attributes, skins and sampled animation, and omits morph targets. Use the normal exporter for assets needing other settings.
 
+## Export a JOYCO v1 manifest
+
+Use **File → Export → Export GLB + Maps + Manifest (.zip)** or the equivalent sidebar button. Save the blend with the images packed first. The ZIP contains the texture-free GLB named after the blend, `manifest.json` and a `maps/` folder of original packed files. Export stages and checks everything before replacing the ZIP. The standalone GLB and map exports remain available.
+
+- Name baked materials `TS.<slot>`. Slot and set names must match `^[a-z][a-z0-9-]*$`. Each exported mesh needs Bake0 and a material on every face.
+- Connect a **UV Map** node directly to each destination Image Texture. Open **Manifest maps** on the baked material to set the role and optional set name per node.
+- **Auto** recognizes the node labels `color`, `orm` (R occlusion, G roughness, B metallic), `normal` and `lightmap`. Otherwise it uses the base/diffuse color, normal, diffuse light or transfer preset. For other bakes choose the role explicitly or select **Exclude**. Export preserves the packed bytes and does not repack channels or transcode to KTX2.
+- Blank set names follow the slot. If a material uses both UVs, the Bake1 group defaults to `<slot>-bake1`. Override the names to use, for example, `props` on Bake0 and `light` on Bake1. Multiple sets can reference one packed image. A set cannot mix UVs or assign two distinct files to one role.
+- The `slots` table reflects GLB material names, base colors and object names. Surface area is measured in square meters after modifiers and world transforms. UV coverage is the union of Bake0 triangles clipped to the unit square. Overlapping islands count once. The `sets` table is independent. Choose which sets a shader uses in application code.
+- Each GLB carries `asset.extras.joyco` with the schema, version and first 12 hex digits of the saved blend's SHA-256. A matching hash identifies a shared source file. It does not authenticate the exported pixels.
+
+### Validate in a build
+
+After unpacking or editing the manifest, run the included standard-library validator with Python 3.11+ from this repository. Supply the source blend to detect stale exports and repeat `--variant` for each application variant. The plugin cannot discover the application's material registry on its own.
+
+```sh
+python3 blender/texture-sets/texture_sets/manifest.py output/manifest.json \
+  --blend studio.blend --variant plastic/visor
+```
+
+The validator checks the v1 names, GLB metadata, slots, objects, colors, UV channels present on GLB meshes and relative map files. Application code checks that each chosen set matches its specific mesh. A failed check returns a nonzero exit code.
+
 ## Agent discovery
 
 The extension ships its [agent guide](texture_sets/AGENT_GUIDE.md). Install the discovery skill separately from [JOYCO Agent Skills](https://github.com/joyco-studio/skills) for agents that can run Python in Blender.
@@ -160,6 +182,7 @@ From the repository root, run these commands with Blender on PATH.
 node scripts/blender-addons.mjs validate
 node scripts/blender-addons.mjs build texture-sets
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_manifest.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_native.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_custom.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
