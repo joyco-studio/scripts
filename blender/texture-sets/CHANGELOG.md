@@ -1,5 +1,11 @@
 # texture-sets
 
+## 0.5.0
+
+### Minor Changes
+
+- a12beaa: Export a JOYCO v1 manifest with a texture-free GLB and packed maps in one ZIP. GLBs also carry the saved blend hash for build validation.
+
 ## 0.4.0
 
 ### Minor Changes
