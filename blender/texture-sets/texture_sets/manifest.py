@@ -93,10 +93,17 @@ def validate(data, root, variants=(), blend=None):
             raise ValueError(f"{name}: color or objects differ from GLB")
         if not (0 <= slot["uvCoverage"] <= 1 and 0 <= slot["area"] < float('inf')):
             raise ValueError(f"{name}: invalid slot metrics")
+    # Sets have no fixed slot assignment. Check the channels actually used
+    # by mesh nodes without requiring every mesh to provide every channel.
+    attributes = {key for node in doc["nodes"] if "mesh" in node
+                  for prim in doc["meshes"][node["mesh"]]["primitives"] for key in prim["attributes"]}
     for name, group in data["sets"].items():
         check_name(name)
         if group["uv"] not in UVS or not group["maps"] or set(group["maps"]).difference(ROLES):
             raise ValueError(f"{name}: invalid maps or UV layer")
+        channel = f"TEXCOORD_{UVS.index(group['uv'])}"
+        if channel not in attributes:
+            raise ValueError(f"{name}: missing {group['uv']} ({channel}) in GLB")
         for path in group["maps"].values():
             relative_file(root, path)
     for key in variants:

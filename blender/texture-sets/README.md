@@ -33,7 +33,7 @@ python3 blender/texture-sets/texture_sets/manifest.py output/manifest.json \
   --blend studio.blend --variant plastic/visor
 ```
 
-The validator checks the v1 names, GLB metadata, slots, objects, colors, UV identifiers and relative map files. A failed check returns a nonzero exit code.
+The validator checks the v1 names, GLB metadata, slots, objects, colors, UV channels present on GLB meshes and relative map files. Application code checks that each chosen set matches its specific mesh. A failed check returns a nonzero exit code.
 
 ## Agent discovery
 

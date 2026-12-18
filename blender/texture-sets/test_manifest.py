@@ -85,7 +85,9 @@ def test(folder):
     second.name = 'manija'
     second.scale.x = 1
     bpy.context.scene.collection.objects.link(second)
-    _, stone, _ = plane('piso', 'stone', color)
+    floor, stone, _ = plane('piso', 'stone', color)
+    # Only the brass objects need the second UV channel.
+    floor.data.uv_layers.remove(floor.data.uv_layers['Bake1'])
     bpy.context.scene.unit_settings.scale_length = .5
     bpy.ops.texture_sets.preview()
     bpy.ops.wm.save_as_mainfile(filepath=str(source))
@@ -134,6 +136,19 @@ def test(folder):
     bpy.ops.wm.save_as_mainfile(filepath=str(source))
     reject(ts.export_bundle, source, target)
     assert target.read_bytes() == before
+    # A downstream edit cannot introduce a UV channel missing from the GLB.
+    stone.name = 'TS.stone'
+    lamp.ts_map_role = 'SKIP'
+    obj.data.uv_layers.remove(obj.data.uv_layers['Bake1'])
+    bpy.ops.wm.save_as_mainfile(filepath=str(source))
+    ts.export_bundle(source, target)
+    single = folder / 'single-uv'
+    with ZipFile(target) as archive:
+        archive.extractall(single)
+    edited = json.loads((single / 'manifest.json').read_text())
+    manifest.validate(edited, single)
+    edited['sets']['stone']['uv'] = 'Bake1'
+    reject(manifest.validate, edited, single)
     print("PASS: manifest, shared maps, slots, area, UV union, source hash, validation and rollback")
 
 
