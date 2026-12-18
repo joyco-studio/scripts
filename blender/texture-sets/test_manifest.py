@@ -28,7 +28,6 @@ def plane(name, slot, color):
     bpy.ops.mesh.primitive_plane_add(size=2)
     obj = bpy.context.object
     obj.name = name
-    obj.ts_include = True
     mesh = obj.data
     mesh.uv_layers.active.name = 'Bake0'
     for loop in mesh.uv_layers.active.uv:
@@ -41,7 +40,7 @@ def plane(name, slot, color):
     if not mat.node_tree:
         mat.use_nodes = True
     node = attach(mat, color, 'Bake0')
-    node.ts_map_role = 'color'
+    node.ts_map_name = 'color'
     return obj, mat, node
 
 
@@ -72,6 +71,8 @@ def test(folder):
     assert abs(ts.bundle.coverage([a, a, b]) - .75) < 1e-6
     assert abs(ts.bundle.coverage([tri((-1, 0), (1, 0), (1, 2))]) - 1) < 1e-6
 
+    nested = tri((.1, .1), (.2, .1), (.1, .2))
+    assert abs(ts.bundle.coverage([nested] * 300 + [a]) - .5) < 1e-6
     source, target = folder / 'studio.blend', folder / 'assets.zip'
     color = packed("atlas.png", folder)
     light = packed("light.png", folder)
@@ -80,6 +81,7 @@ def test(folder):
     base.ts_set_name = "props"
     lamp = attach(mat, light, 'Bake1')
     lamp.ts_set_name = "light"
+    lamp.ts_map_name = "lightmap"
     obj.scale.x = 2
     second = obj.copy()
     second.name = 'manija'
@@ -90,6 +92,25 @@ def test(folder):
     floor.data.uv_layers.remove(floor.data.uv_layers['Bake1'])
     bpy.context.scene.unit_settings.scale_length = .5
     bpy.ops.texture_sets.preview()
+    assert "include_manifest" not in bpy.ops.texture_sets.maps.get_rna_type().properties
+    maps_zip = folder / "only-maps.zip"
+    assert bpy.ops.texture_sets.maps(filepath=str(maps_zip)) == {'FINISHED'}
+    with ZipFile(maps_zip) as archive:
+        assert sorted(archive.namelist()) == ['manifest.json', 'maps/atlas.png', 'maps/light.png']
+        assert archive.read('maps/atlas.png') == color.packed_file.data
+        archive.extractall(folder / "only-maps")
+        maps_doc = json.loads(archive.read('manifest.json'))
+    manifest.validate_maps(maps_doc, folder / "only-maps")
+    assert maps_doc['slots']['brass']['objects'] == ['lampara', 'manija']
+    assert all("sets" not in slot for slot in maps_doc["slots"].values())
+    assert ts.manifest.typescript(maps_doc) == (
+        "export type MaterialSlot = 'brass' | 'stone'\n"
+        "export type TextureSet = 'light' | 'props' | 'stone'\n")
+    lamp.ts_exclude_map = True
+    assert bpy.ops.texture_sets.maps(filepath=str(maps_zip)) == {'FINISHED'}
+    with ZipFile(maps_zip) as archive:
+        assert sorted(archive.namelist()) == ['manifest.json', 'maps/atlas.png']
+    lamp.ts_exclude_map = False
     bpy.ops.wm.save_as_mainfile(filepath=str(source))
     digest = sha256(source.read_bytes()).hexdigest()[:12]
     assert bpy.ops.texture_sets.bundle(filepath=str(target)) == {'FINISHED'}
@@ -108,6 +129,7 @@ def test(folder):
     assert data['slots']['stone']['area'] == 1
     assert data['sets']['props'] == data['sets']['stone'] == {'uv': 'Bake0', 'maps': {'color': 'maps/atlas.png'}}
     assert data['sets']['light'] == {'uv': 'Bake1', 'maps': {'lightmap': 'maps/light.png'}}
+    assert maps_doc['sets'] == data['sets']
     manifest.validate(data, root, ['brass/lampara'], source)
     reject(manifest.validate, data, root, ['brass/piso'])
     wrong = deepcopy(data)
@@ -125,11 +147,13 @@ def test(folder):
     reject(ts.export_bundle, source, target)
     lamp.ts_set_name = ''
     base.ts_set_name = ''
-    base.ts_map_role = 'AUTO'
-    reject(ts.bundle.role, base)
-    base.label = 'color'
-    assert ts.bundle.role(base) == 'color'
+    base.ts_map_name = ""
+    base.label = "color"
+    color.ts_pass = 'COLOR'
+    reject(ts.bundle.collect_maps, [mat])
+    base.ts_map_name = "tint"
     defaults = ts.bundle.export_maps([mat], folder)
+    assert defaults['brass']['maps'] == {'tint': 'maps/atlas.png'}
     assert defaults['brass']['uv'] == 'Bake0' and defaults['brass-bake1']['uv'] == 'Bake1'
     assert target.read_bytes() == before
     stone.name = 'TS.stone.001'
@@ -138,7 +162,16 @@ def test(folder):
     assert target.read_bytes() == before
     # A downstream edit cannot introduce a UV channel missing from the GLB.
     stone.name = 'TS.stone'
-    lamp.ts_map_role = 'SKIP'
+    lamp.ts_exclude_map = True
+    bpy.ops.texture_sets.preview()
+    ts.manage.migrate_legacy(None)
+    ts.create_set("alternate")
+    shared = attach(bpy.data.materials["TX.alternate"], color, 'Bake0')
+    shared.ts_map_name = 'color'
+    wind = ts.add_map("stone", "wind", 8, float_buffer=True)
+    assert wind.is_float and wind.colorspace_settings.name == 'Non-Color'
+    wind.pixels[0:3] = [-2.5, 0.25, 4.0]
+    wind.pack()
     obj.data.uv_layers.remove(obj.data.uv_layers['Bake1'])
     bpy.ops.wm.save_as_mainfile(filepath=str(source))
     ts.export_bundle(source, target)
@@ -147,6 +180,15 @@ def test(folder):
         archive.extractall(single)
     edited = json.loads((single / 'manifest.json').read_text())
     manifest.validate(edited, single)
+    assert 'alternate' not in edited['slots']
+    assert edited['sets']['alternate']['maps']['color'] == 'maps/atlas.png'
+    maps = edited['sets']['stone']['maps']
+    assert maps['wind'] == 'maps/stone-bake0-wind.exr'
+    exported = bpy.data.images.load(str(single / maps['wind']))
+    assert exported.is_float and list(exported.pixels[:3]) == [-2.5, 0.25, 4.0]
+    maps['bad name'] = maps.pop('wind')
+    reject(manifest.validate, edited, single)
+    maps['wind'] = maps.pop('bad name')
     edited['sets']['stone']['uv'] = 'Bake1'
     reject(manifest.validate, edited, single)
     print("PASS: manifest, shared maps, slots, area, UV union, source hash, validation and rollback")

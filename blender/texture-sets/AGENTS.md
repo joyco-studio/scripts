@@ -1,3 +1,5 @@
+Read `texture_sets/AGENT_GUIDE.md` for the authoring and application contracts. Color codes identify GLB slots. Texture sets name external maps. Runtime code chooses the shader, sets and per-object variants. Never embed textures in a GLB or infer runtime bindings from Blender bake receivers. Validate after processing and preserve unreferenced UV attributes.
+
 When working on a Blender scene with Texture Sets enabled, inspect its mappings before baking. In Blender Python, use `import bpy, sys` and `ts = sys.modules[bpy.types.TS_PT_sets.__module__]`. Read `list(ts.bindings())` to find the source slots, set materials, images and UVs.
 
 Use Blender's native bake API with the options the asset needs. For shared image targets, use `with ts.prepare(image, destination=working) as target:` and pass `uv_layer=target.uv_layer` to the synchronous bake. Check every receiving object's islands before saving. The sidebar presets are optional. See the README for custom selections, lighting exclusions and output handling.

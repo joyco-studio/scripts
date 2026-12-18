@@ -10,19 +10,15 @@ from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringPropert
 
 if __package__:
     from . import custom
-    from .targets import bind, nodes, plan
+    from .targets import bind, has_set, nodes, plan
 else:
     # Blender executes the background worker as a standalone script.
     sys.path.insert(0, str(Path(__file__).parent))
     import custom
-    from targets import bind, nodes, plan
+    from targets import bind, has_set, nodes, plan, register_links
 
 
 def properties():
-    bpy.types.Object.ts_contribute = BoolProperty(
-        name="Contribute to bakes", default=True,
-        description="Disable for movable props that receive lighting but must leave no shadow behind",
-    )
     bpy.types.Image.ts_exclude = PointerProperty(
         type=bpy.types.Collection, name="Exclude contributors",
         description="Exclude this collection and its children from this map's lighting",
@@ -79,7 +75,7 @@ def draw(layout, material):
 
 
 def materials(scene):
-    return {mat.ts_set for obj in scene.objects if obj.type == 'MESH' and obj.ts_include
+    return {mat.ts_set for obj in scene.objects if has_set(obj)
             for mat in obj.data.materials if mat and mat.ts_set}
 
 
@@ -90,14 +86,12 @@ def recipe_inputs(image, jobs):
 
 
 def bake_maps(images, *, allow_scripts=False):
-    """Stage all maps before changing any links. Each pass starts with the saved scene."""
+    """Stage all maps from one snapshot of the open scene before changing any links."""
     from . import run_copy
 
-    if not bpy.data.is_saved or (not bpy.app.background and bpy.data.is_dirty):
-        raise ValueError("Save the recipe and scene before baking")
     images = list(dict.fromkeys(images))
     if not images:
-        raise ValueError("Select at least one bake preset")
+        raise ValueError("No active bake presets. Choose a pass or Custom script under Bake presets")
     # Keep every reference to a shared atlas together. Only the worker
     # determines which objects actually contribute faces to it.
     sets = materials(bpy.context.scene)
@@ -113,7 +107,7 @@ def bake_maps(images, *, allow_scripts=False):
             raise ValueError(f"{image.name}: use a saved or packed, single-image target")
         links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
         if not links or image.ts_pass == 'KEEP':
-            raise ValueError("Choose a preset on an included texture set")
+            raise ValueError("Choose a preset on an assigned texture set")
         if any(not mat.is_editable for mat, _ in links):
             raise ValueError("Make the baked materials local before baking")
         ext = '.exr' if image.is_float or image.ts_pass in {'LIGHT', 'COMBINED'} else '.png'
@@ -135,11 +129,18 @@ def bake_maps(images, *, allow_scripts=False):
     changed = []
     try:
         with tempfile.TemporaryDirectory() as folder:
+            # Capture the exact Text blocks and settings the artist just reviewed.
+            # Saving a copy preserves the open file, even for a new or edited scene.
+            snapshot = Path(folder) / "recipe.blend"
+            saved = bpy.ops.wm.save_as_mainfile(
+                filepath=str(snapshot), copy=True, relative_remap=True, check_existing=False)
+            if saved != {'FINISHED'}:
+                raise ValueError("Could not create the temporary bake snapshot")
             for index, image in enumerate(order):
                 name, _ = jobs[image]
                 output = Path(folder) / (str(index) + Path(name).suffix)
                 paths = {key: outputs[src] for key, src in inputs[image].items()}
-                run_copy(Path(bpy.data.filepath), "bake.py", output, image.name,
+                run_copy(snapshot, "bake.py", output, image.name,
                          bpy.context.view_layer.name, json.dumps(paths), approvals.get(image, ""))
                 outputs[image] = str(output)
                 result = bpy.data.images.load(str(output), check_existing=False)
@@ -260,15 +261,15 @@ def base_color(tree, name):
 
 def worker(scene_name, output, image_name, layer_name, inputs, approved_digest):
     properties()
+    register_links()
     bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material)
-    bpy.types.Object.ts_include = BoolProperty()
     scene = bpy.data.scenes[scene_name]
     bpy.context.window.scene = scene
     layer = scene.view_layers[layer_name]
     bpy.context.window.view_layer = layer
     image = bpy.data.images[image_name]
     if approved_digest and image.ts_pass != 'CUSTOM':
-        raise ValueError("Bake method changed. Review and save the scene again")
+        raise ValueError("Bake method changed. Review the scene again")
     if image.ts_pass != 'CUSTOM':
         scene.render.engine = 'CYCLES'
     target = plan(scene, image)

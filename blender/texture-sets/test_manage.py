@@ -1,0 +1,131 @@
+"""Exercise the agent API in a factory scene."""
+from pathlib import Path
+import sys
+import tempfile
+
+import bpy
+
+sys.path.insert(0, str(Path(__file__).parent))
+import texture_sets as ts
+
+
+def rejects(message, fn, *args, **kwargs):
+    try:
+        fn(*args, **kwargs)
+    except ValueError as exc:
+        assert message in str(exc), exc
+    else:
+        raise AssertionError(f"Expected {message}")
+
+
+def test_legacy_maps():
+    # Write a file using the previous enum layout, then load it with the new API.
+    node_type = bpy.types.ShaderNodeTexImage
+    keys = ("AUTO", "color", "orm", "normal", "lightmap", "SKIP", "CUSTOM")
+    node_type.ts_map_role = bpy.props.EnumProperty(items=[(k, k, "") for k in keys])
+    node_type.ts_custom_role = bpy.props.StringProperty()
+    mat = ts.create_set("legacy")
+    for key in keys:
+        node = mat.node_tree.nodes.new("ShaderNodeTexImage")
+        node.image = bpy.data.images.new(key, 4, 4)
+        node.ts_map_role = key
+        if key == "CUSTOM":
+            node.ts_custom_role = "wind"
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "legacy.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        del node_type.ts_map_role
+        del node_type.ts_custom_role
+        bpy.ops.wm.open_mainfile(filepath=path)
+    maps = {entry["image"]: entry for entry in ts.describe("legacy")["maps"]}
+    assert maps["AUTO"]["name"] == "" and maps["SKIP"]["excluded"]
+    assert maps["CUSTOM"]["name"] == "wind"
+    assert all(maps[k]["name"] == k for k in keys[1:5])
+    assert not hasattr(node_type, "ts_map_role")
+
+
+def test():
+    a = bpy.context.object
+    source = bpy.data.materials.new("Wood")
+    a.data.materials.clear()
+    a.data.materials.append(source)
+    b = a.copy()
+    b.data = a.data.copy()
+    bpy.context.collection.objects.link(b)
+    assert "ts.create_set" in ts.agent_guide()
+    group = ts.create_set("props")
+    assert ts.list_slots() == []
+    mat = ts.create_slot("props", color="#ff8844")
+    ts.add_receivers("props", slots=["props"])
+    assert ts.list_sets() == ["props"]
+    rejects("already exists", ts.create_set, "props")
+    rejects("Invalid name", ts.create_set, "Props")
+    rejects(b.name, ts.assign, "props", [a])
+    assert not source.ts_set and not list(ts.bindings())
+    ts.assign("props", objects=[a, b])
+    assert source.ts_set == mat and {r.object for r in ts.bindings()} == {a, b}
+    assert ts.describe("props")["objects"] == sorted([a.name, b.name])
+    assert not ts.unassigned() and len(ts.validate()) == 2
+    for obj in (a, b):
+        obj.data.uv_layers.new(name="Bake0")
+    assert bpy.ops.texture_sets.preview() == {'FINISHED'}
+    rejects("preview", ts.unassign, [a, b])
+    assert bpy.ops.texture_sets.preview() == {'FINISHED'}
+    ts.create_set("other")
+    ts.create_slot("other")
+    rejects("replace=True", ts.assign, "other", [a, b])
+    assert source.ts_set == mat
+    rejects("already exists", ts.rename_set, "props", "other")
+    ts.rename_set("props", "furniture")
+    assert source.ts_set.name == "TS.props"
+    ts.rename_slot("props", "plastic")
+    ts.create_set("lighting", uv="Bake1")
+    ts.add_receivers("lighting", ["plastic"])
+    assert ts.describe_slot("plastic")["bake_sets"] == ["furniture", "lighting"]
+    rejects("Bake0", ts.add_map, "furniture", "lightmap", 16, uv_layer="Bake1")
+    rejects("positive", ts.add_map, "furniture", "orm", 0)
+    rejects("Invalid name", ts.add_map, "furniture", "../foo", 16)
+    for name in ("color", "normal", "orm", "lightmap"):
+        uv = "Bake1" if name == "lightmap" else "Bake0"
+        image = ts.add_map("lighting" if uv == "Bake1" else "furniture", name=name, size=16, uv_layer=uv)
+        assert image.colorspace_settings.name == 'Non-Color'
+        assert list(image.size) == [16, 16]
+        assert any(r.image == image and r.uv_layer == uv and r.node.ts_map_name == name for r in ts.bindings())
+        assert any("pack" in issue for issue in ts.validate())
+        image.pack()
+    mask = ts.add_map("furniture", "interaction-mask", 16, color_space="sRGB")
+    assert mask.colorspace_settings.name == "sRGB" and not mask.is_float
+    mask.pack()
+    rejects("already has", ts.add_map, "furniture", "interaction-mask", 16)
+    rejects("already has", ts.add_map, "furniture", "color", 16)
+    assert len(ts.describe("furniture")["maps"]) == 4
+    assert len(ts.validate()) == 2, ts.validate()
+    for obj in (a, b):
+        obj.data.uv_layers.new(name="Bake1")
+    assert not ts.validate(), ts.validate()
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "scene.blend")
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        bpy.ops.wm.open_mainfile(filepath=path)
+    assert not ts.validate(), ts.validate()
+    assert len(ts.describe("furniture")["maps"]) == 4
+    assert "interaction-mask" in {m["name"] for m in ts.describe("furniture")["maps"]}
+    a, b = [bpy.data.objects[n] for n in ts.describe("furniture")["objects"]]
+    source = a.data.materials[0]
+    ts.assign("other", [a, b], replace=True)
+    assert source.ts_set.name == "TS.other"
+    rejects("shared", ts.unassign, [a])
+    ts.unassign(objects=[a, b])
+    assert set(ts.unassigned()) == {a, b} and not source.ts_set
+    assert not list(ts.bindings()) and not ts.bake.materials(bpy.context.scene)
+    assert bpy.ops.texture_sets.preview() == {'FINISHED'}
+    assert not a.get("ts_preview") and not b.get("ts_preview")
+    print("PASS: set management, shared sources, UV maps and validation")
+
+
+if __name__ == "__main__":
+    assert bpy.app.background and not bpy.data.is_saved
+    ts.register()
+    test()
+    test_legacy_maps()
+    ts.unregister()

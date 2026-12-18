@@ -1,6 +1,6 @@
-"""Texture Sets for Blender and Python agents.
+"""JOYCO Color Codes & Texture Sets for Blender and Python agents.
 
-Read agent_guide() for the installed workflow. Inspect list(bindings()) for included slots, source and set materials, images
+GLB slots identify runtime materials. Texture sets contain external maps. Read agent_guide(). Inspect list(bindings()) for mapped meshes’ slots, source and set materials, images
 and UV layers. Use Blender directly or temporarily bind a shared image with
 
     with texture_sets.prepare(image, destination=working_image) as target:
@@ -10,6 +10,7 @@ Run synchronously. See help(prepare) for selection and contribution options.
 Sidebar presets are optional. Only the caller decides when to pack or save.
 """
 from pathlib import Path
+import json
 import shutil
 import struct
 import subprocess
@@ -17,8 +18,12 @@ import tempfile
 from zipfile import ZipFile
 
 import bpy
-from . import bake, bundle, custom, manifest
-from .targets import bindings, prepare
+from . import bake, bundle, custom, gltf, manage, manifest, targets, ui
+from .gltf import glTF2ExportUserExtension
+from .targets import bindings, has_set, prepare
+from .manage import (add_map, add_receivers, assign, assign_slot, create_set, create_slot,
+                     describe, describe_slot, list_sets, list_slots, remove_receivers,
+                     rename_set, rename_slot, unassign, unassigned, validate)
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
@@ -57,24 +62,6 @@ def export_copy(source, target):
         output.replace(target)
 
 
-class TS_OT_export(bpy.types.Operator, ExportHelper):
-    bl_idname = "export_scene.texture_sets"
-    bl_label = "Texture Sets (.glb)"
-    filename_ext = ".glb"
-    filter_glob: StringProperty(default="*.glb", options={'HIDDEN'})
-
-    def execute(self, context):
-        if not bpy.data.is_saved or (not bpy.app.background and bpy.data.is_dirty):
-            self.report({'ERROR'}, "Save your artist file before exporting")
-            return {'CANCELLED'}
-        try:
-            export_copy(Path(bpy.data.filepath), Path(bpy.path.abspath(self.filepath)))
-        except (OSError, ValueError, struct.error) as exc:
-            self.report({'ERROR'}, str(exc))
-            return {'CANCELLED'}
-        return {'FINISHED'}
-
-
 def export_bundle(source, target):
     if target.suffix.lower() != ".zip" or target.is_symlink():
         raise ValueError("Choose a regular .zip output file")
@@ -111,7 +98,7 @@ class TS_OT_bundle(bpy.types.Operator, ExportHelper):
 
 class TS_OT_maps(bpy.types.Operator, ExportHelper):
     bl_idname = "texture_sets.maps"
-    bl_label = "Export Packed Maps (.zip)"
+    bl_label = "Export Maps + Manifest (.zip)"
     filename_ext = ".zip"
     filter_glob: StringProperty(default="*.zip", options={'HIDDEN'})
 
@@ -120,39 +107,24 @@ class TS_OT_maps(bpy.types.Operator, ExportHelper):
         if target.suffix.lower() != ".zip" or target.is_symlink():
             self.report({'ERROR'}, "Choose a .zip file")
             return {'CANCELLED'}
-        images = {}
-        for obj in context.scene.objects:
-            if not obj.ts_include or obj.type != 'MESH':
-                continue
-            for source in obj.data.materials:
-                mat = source and source.ts_set
-                if not mat or not mat.node_tree:
-                    continue
-                for node in mat.node_tree.nodes:
-                    if node.type != 'TEX_IMAGE' or not node.image:
-                        continue
-                    image = node.image
-                    name = bpy.path.basename(image.filepath)
-                    if not name or not image.packed_file or image.is_dirty:
-                        self.report({'ERROR'}, f"Save and pack {image.name} first")
-                        return {'CANCELLED'}
-                    if images.setdefault(name, image) != image:
-                        self.report({'ERROR'}, f"Two different images use {name}")
-                        return {'CANCELLED'}
-        if not images:
-            self.report({'ERROR'}, "No packed maps on included baked materials")
-            return {'CANCELLED'}
         try:
+            data, images = bundle.packed_maps(context.scene)
             with tempfile.TemporaryDirectory(dir=target.parent) as folder:
                 output = Path(folder) / "maps.zip"
                 with ZipFile(output, 'w') as archive:
+                    archive.writestr("manifest.json", json.dumps(
+                        data, sort_keys=True, ensure_ascii=False, indent=2, allow_nan=False) + '\n')
                     for name, image in sorted(images.items()):
                         archive.writestr(name, image.packed_file.data)
                 output.replace(target)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
         return {'FINISHED'}
+
+
+def preview_active(scene):
+    return any(obj.get("ts_preview") for obj in scene.objects)
 
 
 def restore_preview(obj):
@@ -168,8 +140,8 @@ class TS_OT_preview(bpy.types.Operator):
     bl_options = {'UNDO'}
 
     def execute(self, context):
-        objects = [o for o in context.scene.objects if (o.ts_include or o.get("ts_preview")) and o.type == 'MESH']
-        restore = any(o.get("ts_preview") for o in objects)
+        objects = [o for o in context.scene.objects if has_set(o) or o.get("ts_preview")]
+        restore = preview_active(context.scene)
         if not restore and any(slot.link == 'OBJECT' for o in objects for slot in o.material_slots):
             self.report({'ERROR'}, "Preview requires data-linked materials")
             return {'CANCELLED'}
@@ -181,60 +153,44 @@ class TS_OT_preview(bpy.types.Operator):
                     target = slot.material and slot.material.ts_set
                     if target:
                         slot.link = 'OBJECT'
-                        slot.material = target
+                        slot.material = targets.preview_material(target)
                         obj["ts_preview"] = True
         return {'FINISHED'}
 
 
 class TS_PT_sets(bpy.types.Panel):
-    bl_label = "Texture Sets"
+    bl_label = "Color Codes & Texture Sets"
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
-    bl_category = "Texture Sets"
+    bl_category = "JOYCO"
 
     def draw(self, context):
         layout = self.layout
-        obj = context.object
-        if obj:
-            layout.prop(obj, "ts_include")
-            layout.prop(obj, "ts_contribute")
-            if obj.type == 'MESH' and obj.material_slots:
-                layout.template_list("MATERIAL_UL_matslots", "", obj, "material_slots", obj, "active_material_index", rows=3)
-                mat = obj.data.materials[obj.active_material_index]
-                if mat:
-                    layout.label(text=mat.name)
-                    layout.template_ID(mat, "ts_set")
-                    if mat.ts_set:
-                        layout.prop(mat.ts_set, "diffuse_color", text="GLB color")
-                        bake.draw(layout, mat.ts_set)
-                        bundle.draw(layout, mat.ts_set)
-                        uv = layout.column(align=True)
-                        uv.prop(mat.ts_set, "ts_u16")
-                        hint = uv.column(align=True)
-                        hint.scale_y = 0.75
-                        hint.active = False
-                        hint.label(text="Halves Bake0 UV storage.")
-                        hint.label(text="Export fails outside 0–1." if mat.ts_set.ts_u16
-                                   else "Use only for UVs within 0–1.")
-                layout.label(text="Export UVs: Bake0, Bake1 (optional)")
+        active = preview_active(context.scene)
+        ui.draw_slots(layout, context, active)
+        ui.draw_sets(layout, context, active)
+        layout.operator("texture_sets.preview", depress=active,
+                        text="Disable Baked Preview" if active else "Enable Baked Preview")
         layout.operator("texture_sets.bake", text="Run All Bake Presets").all_sets = True
-        layout.operator("texture_sets.preview")
-        layout.operator("export_scene.texture_sets")
         layout.operator("texture_sets.maps")
-        layout.operator("texture_sets.bundle")
 
 
 def menu(self, context):
-    self.layout.operator("export_scene.texture_sets")
     self.layout.operator("texture_sets.bundle")
 
 
-classes = (custom.TS_OT_open_script, bake.TS_OT_bake, TS_OT_export, TS_OT_bundle, TS_OT_maps, TS_OT_preview, TS_PT_sets)
+classes = (custom.TS_OT_open_script, bake.TS_OT_bake, ui.TS_UL_slots, ui.TS_UL_sets,
+           ui.TS_OT_open_image, ui.TS_OT_new_set, ui.TS_OT_new_slot, ui.TS_OT_rename,
+           ui.TS_OT_add_map, ui.TS_OT_assign_slot, ui.TS_OT_receiver, ui.TS_OT_select_slot,
+           TS_OT_bundle, TS_OT_maps, TS_OT_preview, TS_PT_sets)
 
 
 def register():
+    targets.register_links()
     bake.properties()
     bundle.properties()
+    bundle.migrate_maps(None)
+    bpy.app.handlers.load_post.append(bundle.migrate_maps)
     bpy.types.Material.ts_u16 = BoolProperty(
         name="Export 16-bit Bake0 UVs",
         description=(
@@ -244,25 +200,36 @@ def register():
             "Blender UVs and texture images stay unchanged"
         ),
     )
-    bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material, name="Baked material")
-    bpy.types.Object.ts_include = BoolProperty(name="Include in GLB")
+    bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material, name="Color code", poll=ui.is_slot)
+    bpy.types.WindowManager.ts_set_index = bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})
+    bpy.types.WindowManager.ts_slot_index = bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})
+    manage.migrate_legacy(None)
+    bpy.app.handlers.load_post.append(manage.migrate_legacy)
+    gltf.register_ui(True)
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.types.TOPBAR_MT_file_export.append(menu)
 
 
 def unregister():
+    if bpy.app.timers.is_registered(ui._refresh_previews):
+        bpy.app.timers.unregister(ui._refresh_previews)
+    gltf.register_ui(False)
+    bpy.app.handlers.load_post.remove(manage.migrate_legacy)
+    del bpy.types.WindowManager.ts_slot_index
+    del bpy.types.WindowManager.ts_set_index
     for obj in bpy.data.objects:
         restore_preview(obj)
     bpy.types.TOPBAR_MT_file_export.remove(menu)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
-    del bpy.types.ShaderNodeTexImage.ts_map_role
+    bpy.app.handlers.load_post.remove(bundle.migrate_maps)
+    del bpy.types.ShaderNodeTexImage.ts_exclude_map
+    del bpy.types.ShaderNodeTexImage.ts_map_name
     del bpy.types.ShaderNodeTexImage.ts_set_name
-    del bpy.types.Object.ts_contribute
     del bpy.types.Image.ts_bake_script
     del bpy.types.Image.ts_pass
     del bpy.types.Image.ts_exclude
-    del bpy.types.Object.ts_include
     del bpy.types.Material.ts_set
     del bpy.types.Material.ts_u16
+    targets.unregister_links()

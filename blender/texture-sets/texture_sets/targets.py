@@ -6,7 +6,42 @@ import bpy
 import numpy as np
 
 
+class TS_PG_receiver(bpy.types.PropertyGroup):
+    group: bpy.props.PointerProperty(type=bpy.types.Material)
+
+
+def register_links():
+    # Register the same RNA layout in the editor and both isolated workers.
+    bpy.utils.register_class(TS_PG_receiver)
+    bpy.types.Material.ts_receivers = bpy.props.CollectionProperty(type=TS_PG_receiver)
+    bpy.types.Material.ts_uv = bpy.props.EnumProperty(
+        name="Atlas UV", items=[("Bake0", "Bake0", ""), ("Bake1", "Bake1", "")])
+
+
+def unregister_links():
+    del bpy.types.Material.ts_uv
+    del bpy.types.Material.ts_receivers
+    bpy.utils.unregister_class(TS_PG_receiver)
+
+
+def receivers(slot):
+    """Authoring links only. Never used to select runtime shaders."""
+    return [link.group for link in slot.ts_receivers if link.group is not None]
+
+
+def preview_material(slot):
+    groups = receivers(slot)
+    return groups[0] if groups else slot
+
+
 def nodes(material):
+    """Image nodes on a set, or the union received by a slot (including legacy graphs)."""
+    yield from direct_nodes(material)
+    for group in receivers(material):
+        yield from direct_nodes(group)
+
+
+def direct_nodes(material):
     if material.node_tree:
         for node in material.node_tree.nodes:
             if node.type == 'TEX_IMAGE' and node.image:
@@ -29,10 +64,15 @@ def uv_name(node):
     return source.uv_map if source and source.type == 'UVMAP' else None
 
 
+def has_set(obj):
+    """Check original material slots, including during baked preview."""
+    return obj.type == 'MESH' and any(mat and mat.ts_set for mat in obj.data.materials)
+
+
 def bindings():
-    """Read included mesh slots and direct image nodes, even unused slots and Keep maps."""
+    """Read mapped meshes’ slots and direct image nodes, even unused slots and Keep maps."""
     for obj in bpy.context.scene.objects:
-        if obj.type != 'MESH' or not obj.ts_include:
+        if not has_set(obj):
             continue
         for index, source in enumerate(obj.data.materials):
             material = source.ts_set if source else None
@@ -66,7 +106,7 @@ def plan(scene, image, uv_layer=None):
     # Match render visibility for slot discovery, including render-only faces.
     with ExitStack() as stack:
         for obj in scene.objects:
-            if obj.type == 'MESH' and obj.ts_include:
+            if has_set(obj):
                 for mod in obj.modifiers:
                     temporary(stack, mod, 'show_viewport', mod.show_render)
                     if mod.show_render and mod.type in {'SUBSURF', 'MULTIRES'}:
@@ -79,7 +119,7 @@ def evaluated_target(scene, image, uv_layer):
     slots = {}
     sets = set()
     for obj in scene.objects:
-        if obj.type != 'MESH' or not obj.ts_include:
+        if not has_set(obj):
             continue
         # Modifiers can add faces. Read the original data slots so preview
         # overrides never replace the source shaders used for baking.
@@ -91,7 +131,7 @@ def evaluated_target(scene, image, uv_layer):
                 sets.add(mat.ts_set)
     links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
     if not links:
-        raise ValueError("Choose an image used by faces on an included texture set")
+        raise ValueError("Choose an image used by faces on an assigned texture set")
     if not uv_layer:
         layers = {uv_name(node) for _, node in links}
         if len(layers) != 1 or not all(layers):
@@ -113,7 +153,7 @@ def apply_contributors(stack, scene, target):
     collection = target.image.ts_exclude
     excluded = set(collection.all_objects) if collection else set()
     for obj in scene.objects:
-        if not obj.ts_contribute or obj in excluded:
+        if obj in excluded:
             if obj not in target.receivers:
                 temporary(stack, obj, 'hide_render', True)
             else:
@@ -144,7 +184,7 @@ def bind(target, destination, select=True, contributors=True):
             if obj.get("ts_preview"):
                 for slot in obj.material_slots:
                     temporary(stack, slot, 'link', 'DATA')
-        if contributors:
+        if contributors and target.image.ts_exclude:
             apply_contributors(stack, scene, target)
         if select:
             for obj in layer.objects:

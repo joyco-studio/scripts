@@ -30,7 +30,6 @@ def test(folder):
     bpy.context.scene.render.bake.margin = 1
     bpy.ops.mesh.primitive_plane_add()
     obj = bpy.context.object
-    obj.ts_include = True
     src = bpy.data.materials.new("Artist")
     obj.data.materials.append(src)
     target = src.ts_set = bpy.data.materials.new("TS.atlas")

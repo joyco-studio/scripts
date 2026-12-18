@@ -23,18 +23,21 @@ def test_export(folder):
     mesh.polygons[0].material_index = 1
     mesh.uv_layers.new(name="Bake0")
     mesh.uv_layers.new(name="Bake1")
-    bpy.context.object.ts_include = True
+    parent = bpy.data.objects.new("Group", None)
+    bpy.context.scene.collection.objects.link(parent)
+    bpy.context.object.parent = parent
     source = folder / "artist.blend"
     output = folder / "game.glb"
     bpy.ops.texture_sets.preview()
     bpy.ops.wm.save_as_mainfile(filepath=str(source))
     before = source.read_bytes()
-    assert bpy.ops.export_scene.texture_sets(filepath=str(output)) == {'FINISHED'}
+    texture_sets.export_copy(source, output)
     glb = output.read_bytes()
     length = struct.unpack_from("<I", glb, 12)[0]
     doc = json.loads(glb[20:20 + length])
     assert doc["asset"]["extras"]["joyco"] == {
         "schema": "joyco.texture-sets", "version": 1, "blendHash": sha256(before).hexdigest()[:12]}
+    assert "Group" in {node.get("name") for node in doc["nodes"]}
     assert not doc.get("images") and not doc.get("textures")
     assert [m["name"] for m in doc["materials"]] == ["shared"]
     assert doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == [0.25, 0.5, 1, 1]
