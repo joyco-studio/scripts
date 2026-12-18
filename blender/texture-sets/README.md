@@ -19,7 +19,7 @@ The image is the recipe. Its size controls the bake resolution. Its **Bake metho
 
 1. In the baked material, connect a **UV Map** node named for the UV layer (`Bake0` or `Bake1`) directly to each destination **Image Texture** vector input. Keep the shader's original texture coordinates on the source materials. Arrange non-overlapping islands for all receivers of each atlas before baking.
 2. Under **Texture Sets → Bake maps**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
-3. Set samples and bake margin in Blender. Save the blend, then use **Bake** for one image or **Bake Set** for all enabled images on that material. Keep all receiving meshes selectable and renderable. The active view layer, frame, lights and world come from the saved scene.
+3. Set samples and bake margin in Blender. Save the blend, then use **Bake** for one image, **Bake Set** for all enabled images on that material, or **Bake All Sets** for every enabled map on included objects. Shared images run once. Keep all receiving meshes selectable and renderable. The active view layer, frame, lights and world come from the saved scene.
 4. Inspect with **Toggle Baked Preview**. Undo to reject the result or save to keep it. Pack or save any painted edits before rebaking. The worker reads the last saved file even in background mode.
 
 **Movable props.** Leave **Include in GLB** on for the headphones. Turn off **Contribute to bakes** on them, or put them in a collection and choose that collection in **Exclude** on just the desk lightmap. Bake the desk and headphones. The desk gets no permanent headphone shadow. The headphones receive light on their own map. If both use the same map, both are baked together with the excluded prop's secondary ray visibility disabled. Excluding a receiver also disables its own shadowing. Lights and occluders can contribute without being exported.
@@ -36,6 +36,30 @@ For an existing set of baked image textures, choose **Transfer base color**, **T
 - The destination UVs must scale and offset the source UVs into integer pixel rectangles. Use positive scales, no rotation or wrapping. The scene bake margin extends the edge pixels on all four sides. Leave that space free around each tile. A shared source tile can be used by multiple meshes.
 - The transfer filters the encoded RGB values with Lanczos-3, normalizes resized normals, and writes white, roughness and metallic into R, G and B respectively. Outputs are 8-bit RGB PNGs. Source images must be opaque, file-backed (packed is fine), and either byte images or 16-bit PNGs. Use **Keep existing** for cutouts and custom channel encodings.
 - Set `image.ts_pass` to `TRANSFER_COLOR`, `TRANSFER_NORMAL` or `TRANSFER_MR` to configure this from Python. For example, a 2048² atlas with 1024² tiles and 8 px margins uses 1008² interiors. The lower left tile maps each source UV component to `(8 + 1008 * uv) / 2048`. Save the recipe, then use **Bake Set**.
+
+### Atlas recipes
+
+Use **Atlas recipe** to build a map from existing source images in the blend. This is useful when moving a group of UV islands, combining lighting with base color or storing lighting for a shader that decodes log RGB. The source images are Blender datablocks. Pack them before saving the working file. Create a byte destination image and connect it directly to the set's UV Map node, as for other bakes.
+
+An agent can configure the image's `ts_atlas` custom property from Blender Python. No external script is needed to replay the recipe. For example, this crops a 128 × 128 patch, resizes it to 64 × 64 and extends the edges by two pixels on all sides.
+
+```python
+atlas.ts_pass = 'ATLAS'
+atlas['ts_atlas'] = {
+    'source': bpy.data.images['Original color.png'],
+    'regions': [0, 0, 128, 128, 2, 2, 64, 64],
+    'padding': 2,
+    'alpha': True,
+}
+```
+
+Each group of eight integers gives source x, y, width, height followed by destination x, y, width, height. Pixel coordinates start at the top left. Edge sampling clamps at the source border. Regions including padding must fit and cannot overlap. Optionally set `background` to another image to fill unused space by extending its edges. Keep the regions in sync with changes to your UV layout.
+
+For lighting, supply an HDR `source` and `stops` to encode linear light as `log2(1 + 128 × light) / stops`. Instead of regions, set `light_uv` to a source UV layer name to reproject the light onto the destination UV triangles. Use `padding` to extend covered texels by a radius in pixels. To bake lit color, provide `color` (sRGB source image), `color_uv` and a positive `gain` instead of `stops`. The output stores linear color times light divided by the gain, converted back to sRGB. The runtime must apply the same gain. The optional `alpha` flag preserves the original color alpha.
+
+For imported assets, a source UV name may instead refer to a corner vector attribute in top-left texture coordinates. Its third component on the light attribute stores an optional correction for destination V rounding. Reprojection uses the source mesh topology. Apply topology changes on a working copy before authoring these coordinates.
+
+Atlas recipes reuse the lighting in their inputs. Update the input lightmap when lighting or shadow contributors change. Only Cycles recalculates lighting from the scene.
 
 ### Python / MCP
 
@@ -59,6 +83,8 @@ After saving the recipe, run one of these operators. Preview before saving the r
 bpy.ops.texture_sets.bake(image_name="desk_light.exr")
 # Or bake all configured maps on a set
 bpy.ops.texture_sets.bake(material_name="TS.props")
+# Or rebuild every configured set from the saved scene
+bpy.ops.texture_sets.bake(all_sets=True)
 ```
 
 ## Development
@@ -71,6 +97,7 @@ node scripts/blender-addons.mjs build texture-sets
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_transfer.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_atlas.py
 ```
 
 The tests check failed exports and bakes, light exclusion, shared UV atlases, preview restoration and packed images after reopening.

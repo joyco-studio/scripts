@@ -30,6 +30,7 @@ def properties():
         ('TRANSFER_COLOR', "Transfer base color", "Resize baked image tiles using the source and destination UVs"),
         ('TRANSFER_NORMAL', "Transfer normals", "Resize baked normals and normalize each vector"),
         ('TRANSFER_MR', "Transfer roughness + metal", "Pack white, roughness and metallic into RGB"),
+        ('ATLAS', "Atlas recipe", "Transfer regions or reproject saved lighting"),
     ])
 
 
@@ -54,7 +55,10 @@ def draw(layout, material):
             row.prop(image, "ts_pass", text="")
             if image.ts_pass != 'KEEP':
                 row.operator("texture_sets.bake", text="Bake").image_name = image.name
-                if not image.ts_pass.startswith('TRANSFER_'):
+                if image.ts_pass == 'ATLAS':
+                    source = image.get('ts_atlas', {}).get('source')
+                    body.label(text=f"Source: {source.name}" if source else "Missing atlas source")
+                elif not image.ts_pass.startswith('TRANSFER_'):
                     body.prop(image, "ts_exclude", text="Exclude")
         if any(i.ts_pass != 'KEEP' for i in images):
             body.operator("texture_sets.bake", text="Bake Set").material_name = material.name
@@ -115,6 +119,11 @@ def plan(scene, image):
     return links, receivers, uv
 
 
+def materials(scene):
+    return {mat.ts_set for obj in scene.objects if obj.type == 'MESH' and obj.ts_include
+            for mat in obj.data.materials if mat and mat.ts_set}
+
+
 def bake_maps(images):
     """Stage all maps before changing any links. Each pass starts with the saved scene."""
     from . import run_copy
@@ -126,8 +135,7 @@ def bake_maps(images):
         raise ValueError("Select at least one Cycles pass")
     # Keep every reference to a shared atlas together. Only the worker
     # determines which objects actually contribute faces to it.
-    sets = {mat.ts_set for obj in bpy.context.scene.objects if obj.type == 'MESH' and obj.ts_include
-            for mat in obj.data.materials if mat and mat.ts_set}
+    sets = materials(bpy.context.scene)
     jobs = {}
     for image in images:
         if image.is_dirty or image.source not in {'FILE', 'GENERATED'} or not all(image.size):
@@ -152,6 +160,7 @@ def bake_maps(images):
                 result = bpy.data.images.load(str(output), check_existing=False)
                 staged[image] = result
                 result.colorspace_settings.name = color_space(image)
+                result.alpha_mode = image.alpha_mode
                 if tuple(result.size) != tuple(image.size):
                     raise ValueError("Unexpected bake dimensions")
                 result.pack()
@@ -159,6 +168,8 @@ def bake_maps(images):
                     raise ValueError("Could not pack the bake")
                 result.filepath_raw = "//TextureSets/" + name
                 result.name = name
+                if 'ts_atlas' in image:
+                    result['ts_atlas'] = image['ts_atlas'].to_dict()
                 result.ts_pass = image.ts_pass
                 result.ts_exclude = image.ts_exclude
         for image, links in jobs.values():
@@ -187,14 +198,15 @@ class TS_OT_bake(bpy.types.Operator):
     bl_idname = "texture_sets.bake"
     bl_label = "Bake Texture Set Map"
     bl_options = {'UNDO'}
+    all_sets: BoolProperty(default=False, options={'SKIP_SAVE'})
     image_name: StringProperty(options={'SKIP_SAVE'})
     material_name: StringProperty(options={'SKIP_SAVE'})
 
     def execute(self, context):
         try:
-            if self.material_name:
-                material = bpy.data.materials[self.material_name]
-                results = bake_maps(n.image for n in nodes(material) if n.image.ts_pass != 'KEEP')
+            if self.all_sets or self.material_name:
+                sets = materials(context.scene) if self.all_sets else [bpy.data.materials[self.material_name]]
+                results = bake_maps(n.image for mat in sets for n in nodes(mat) if n.image.ts_pass != 'KEEP')
             else:
                 results = bake_maps([bpy.data.images[self.image_name]])
         except (OSError, KeyError, ValueError, RuntimeError) as exc:
@@ -230,12 +242,14 @@ def worker(scene_name, output, image_name, layer_name):
     image = bpy.data.images[image_name]
     links, receivers, uv = plan(scene, image)
     targets = {mat for mat, _ in links}
-    if image.ts_pass.startswith('TRANSFER_'):
+    if image.ts_pass == 'ATLAS' or image.ts_pass.startswith('TRANSFER_'):
         # Blender runs this file directly in a disposable process.
         sys.path.insert(0, str(Path(__file__).parent))
+        if image.ts_pass == 'ATLAS':
+            from atlas import build
+            return build(image, receivers, targets, uv, output)
         from transfer import transfer
-        transfer(image, receivers, targets, uv, scene.render.bake.margin, output)
-        return
+        return transfer(image, receivers, targets, uv, scene.render.bake.margin, output)
     excluded = set(image.ts_exclude.all_objects) if image.ts_exclude else set()
     for obj in scene.objects:
         if obj.get("ts_preview"):
