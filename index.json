@@ -4,30 +4,6 @@
   "data": [
     {
       "schema_version": "1.0.0",
-      "id": "texture_sets",
-      "name": "Texture Sets",
-      "tagline": "Bake and preview texture sets, then export color-coded GLBs",
-      "version": "0.4.0",
-      "type": "add-on",
-      "maintainer": "JOYCO",
-      "license": [
-        "SPDX:GPL-3.0-or-later"
-      ],
-      "blender_version_min": "5.1.0",
-      "permissions": {
-        "files": "Copy saved scenes and write baked maps, GLBs and ZIP files"
-      },
-      "tags": [
-        "Scene",
-        "Import-Export",
-        "Pipeline"
-      ],
-      "archive_url": "./texture_sets-0.4.0.zip",
-      "archive_size": 23964,
-      "archive_hash": "sha256:d540ccc76dc36338139e87343de72d44f6acb6da519c131f45a3429f08f489f5"
-    },
-    {
-      "schema_version": "1.0.0",
       "id": "compare_merge",
       "name": "Compare & Merge",
       "tagline": "Diff two versions of a .blend, preview them and merge",
@@ -73,6 +49,30 @@
       "archive_url": "./texel_coverage-0.3.0.zip",
       "archive_size": 67034,
       "archive_hash": "sha256:7293ee64e10594a7901907a5dd97d99548f0c9c7858da13a77a1f9d74dfd2d01"
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "texture_sets",
+      "name": "Texture Sets",
+      "tagline": "Bake and preview texture sets, then export color-coded GLBs",
+      "version": "0.5.0",
+      "type": "add-on",
+      "maintainer": "JOYCO",
+      "license": [
+        "SPDX:GPL-3.0-or-later"
+      ],
+      "blender_version_min": "5.1.0",
+      "permissions": {
+        "files": "Copy saved scenes and write baked maps, GLBs and ZIP files"
+      },
+      "tags": [
+        "Scene",
+        "Import-Export",
+        "Pipeline"
+      ],
+      "archive_url": "./texture_sets-0.5.0.zip",
+      "archive_size": 29434,
+      "archive_hash": "sha256:d98e4b8c891d5cd6e60c0ea726e1f7424fa786ab798eb689c84b1902fe98afdd"
     }
   ]
 }
