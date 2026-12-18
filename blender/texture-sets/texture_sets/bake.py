@@ -63,12 +63,20 @@ def used_slots(mesh):
 
 
 def plan(scene, image):
-    meshes = {obj.data for obj in scene.objects if obj.type == 'MESH' and obj.ts_include}
-    mesh_sets = {}
-    for mesh in meshes:
-        materials = (mesh.materials[i] for i in used_slots(mesh))
-        mesh_sets[mesh] = {mat.ts_set for mat in materials if mat and mat.ts_set}
-    sets = set().union(*mesh_sets.values())
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    slots = {}
+    sets = set()
+    for obj in scene.objects:
+        if obj.type != 'MESH' or not obj.ts_include:
+            continue
+        # Modifiers can add faces. Read the original data slots so preview
+        # overrides never replace the source shaders used for baking.
+        mesh = obj.evaluated_get(depsgraph).data
+        slots[obj] = [i for i in used_slots(mesh) if i < len(obj.data.materials)]
+        for i in slots[obj]:
+            mat = obj.data.materials[i]
+            if mat and mat.ts_set:
+                sets.add(mat.ts_set)
     links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
     if not links or image.ts_pass == 'KEEP':
         raise ValueError("Choose a bake pass on an included texture set")
@@ -85,15 +93,14 @@ def plan(scene, image):
         raise ValueError("All materials sharing this atlas must use the same bake UV")
     uv = layers.pop()
     targets = {mat for mat, _ in links}
-    receivers = []
-    for obj in scene.objects:
-        if obj.type != 'MESH' or not obj.ts_include:
-            continue
-        if targets.isdisjoint(mesh_sets[obj.data]):
+    receivers = {}
+    for obj, indices in slots.items():
+        materials = (obj.data.materials[i] for i in indices)
+        if not any(mat and mat.ts_set in targets for mat in materials):
             continue
         if uv not in obj.data.uv_layers:
             raise ValueError(f"{obj.name}: missing {uv}")
-        receivers.append(obj)
+        receivers[obj] = indices
     return links, receivers, uv
 
 
@@ -221,14 +228,14 @@ def worker(scene_name, output, image_name, layer_name):
     atlas.colorspace_settings.name = color_space(image)
     scratch = bpy.data.images.new("Other slots", 8, 8)
     prepared = set()
-    for obj in receivers:
+    for obj, indices in receivers.items():
         if obj.name not in layer.objects or obj.hide_render:
             raise ValueError(f"{obj.name}: enable receiver in this render layer")
         obj.hide_set(False)
         obj.select_set(True)
         if not obj.select_get():
             raise ValueError(f"{obj.name}: enable selection")
-        for index in used_slots(obj.data):
+        for index in indices:
             slot = obj.material_slots[index]
             mat = slot.material
             if not mat or slot.link != 'DATA' or not mat.node_tree:
@@ -242,7 +249,7 @@ def worker(scene_name, output, image_name, layer_name):
             node = tree.nodes.new("ShaderNodeTexImage")
             node.image = atlas if mat.ts_set in targets else scratch
             tree.nodes.active = node
-    layer.objects.active = receivers[0]
+    layer.objects.active = next(iter(receivers))
     kind = 'EMIT' if image.ts_pass == 'BASE_COLOR' else image.ts_pass
     options = {}
     if image.ts_pass in {'COLOR', 'LIGHT'}:
