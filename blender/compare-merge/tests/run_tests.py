@@ -823,6 +823,61 @@ def test_robustness():
     api.close()
 
 
+def test_texts():
+    """Compare script contents and image assignments independently without Texture Sets enabled."""
+    print("Text data-blocks")
+    api.close()
+    current = os.path.join(TMP, "scripts.blend")
+    incoming = os.path.join(TMP, "scripts_v2.blend")
+    for path, other in ((current, False), (incoming, True)):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.types.Image.ts_bake_script = bpy.props.PointerProperty(type=bpy.types.Text)
+
+        def script(name, body):
+            text = bpy.data.texts.new(name)
+            text.use_fake_user = True
+            text.write(body)
+            return text
+
+        a = script("a.py", "gain=2" if other else "gain=1")
+        b = script("b.py", "gain=4" if other else "gain=3")
+        rename = script("new.py" if other else "old.py", "# renamed")
+        script("added.py" if other else "removed.py", "# added" if other else "# removed")
+        for name, text in (("Switch", b if other else a), ("Stable", a), ("Rename", rename)):
+            img = bpy.data.images.new(name, 8, 8)
+            img.use_fake_user = True
+            img.ts_bake_script = text
+        bpy.ops.wm.save_as_mainfile(filepath=path)
+        del bpy.types.Image.ts_bake_script
+
+    bpy.ops.wm.open_mainfile(filepath=current)
+    api.start(incoming)
+    check(not hasattr(bpy.types.Image, "ts_bake_script"), "temporary script pointer removed")
+    check(api.used_by(ses.S.entries[entry("TEXT", "a.py")]) == ["Stable", "Switch"], "script users listed")
+    check(changed_fields("TEXT", "a.py") == ["content"], "whole script changed")
+    check(changed_fields("IMAGE", "Switch") == ["bake script"], "script reassignment")
+    check(status("IMAGE", "Stable") == diff.SAME, "edited script leaves image alone")
+    check(status("TEXT", "old.py") == diff.RENAMED and status("IMAGE", "Rename") == diff.SAME,
+          "script rename does not change the image")
+    check(status("TEXT", "added.py") == diff.ONLY_INCOMING and
+          status("TEXT", "removed.py") == diff.ONLY_CURRENT, "added and removed texts")
+    bpy.types.Image.ts_bake_script = bpy.props.PointerProperty(type=bpy.types.Text)
+    for cat, name in (("TEXT", "a.py"), ("TEXT", "new.py"), ("TEXT", "added.py"),
+                      ("TEXT", "removed.py"), ("IMAGE", "Switch")):
+        api.set_choice(entry(cat, name), "INCOMING")
+    print("  ", api.merge())
+    check(status("TEXT", "b.py") == diff.CHANGED, "taking the image keeps the current script body")
+    check(hasattr(bpy.types.Image, "ts_bake_script"), "existing script pointer left registered")
+    api.close()
+    bpy.ops.wm.save_as_mainfile(filepath=current)
+    bpy.ops.wm.open_mainfile(filepath=current)
+    check({t.name for t in bpy.data.texts} == {"a.py", "b.py", "new.py", "added.py"}, "text picks survive reload")
+    check(bpy.data.images["Stable"].ts_bake_script.as_string() == "gain=2", "incoming script on current image")
+    check(bpy.data.images["Switch"].ts_bake_script.as_string() == "gain=3", "current script on incoming image")
+    check(bpy.data.images["Rename"].ts_bake_script.name == "new.py", "renamed script stays assigned")
+    del bpy.types.Image.ts_bake_script
+
+
 def main():
     fixtures.build("incoming", INC)
     fixtures.build("current", CUR)
@@ -833,7 +888,7 @@ def main():
     bpy.ops.wm.open_mainfile(filepath=CUR)
     for t in (test_image_snapshot_ignores_loaded_pixels, test_diff, test_preview_is_safe, test_views, test_merge, test_close, test_review,
               test_failed_merge_rolls_back, test_scene_rename, test_operator_undo, test_units, test_units_merge,
-              test_units_undo, test_session_state, test_animation_review, test_robustness):
+              test_units_undo, test_session_state, test_animation_review, test_robustness, test_texts):
         try:
             t()
         except Exception:

@@ -18,7 +18,7 @@ import tempfile
 from zipfile import ZipFile
 
 import bpy
-from . import bake
+from . import bake, custom
 from .targets import bindings, prepare
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
@@ -199,7 +199,7 @@ def menu(self, context):
     self.layout.operator("export_scene.texture_sets")
 
 
-classes = (bake.TS_OT_bake, TS_OT_export, TS_OT_maps, TS_OT_preview, TS_PT_sets)
+classes = (custom.TS_OT_open_script, bake.TS_OT_bake, TS_OT_export, TS_OT_maps, TS_OT_preview, TS_PT_sets)
 
 
 def register():
@@ -227,6 +227,7 @@ def unregister():
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
     del bpy.types.Object.ts_contribute
+    del bpy.types.Image.ts_bake_script
     del bpy.types.Image.ts_pass
     del bpy.types.Image.ts_exclude
     del bpy.types.Object.ts_include

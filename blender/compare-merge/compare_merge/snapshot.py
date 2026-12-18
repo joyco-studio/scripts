@@ -30,6 +30,7 @@ CATEGORIES = (
     ("WORLD", "worlds", "World", "WORLD"),
     ("COLLECTION", "collections", "Collection", "OUTLINER_COLLECTION"),
     ("SCENE", "scenes", "Scene", "SCENE_DATA"),
+    ("TEXT", "texts", "Text", "TEXT"),
 )
 CAT_ATTR = {c[0]: c[1] for c in CATEGORIES}
 CAT_LABEL = {c[0]: c[2] for c in CATEGORIES}
@@ -551,6 +552,14 @@ def files_digest(paths):
     return f"{h} ({len(paths)} files{f', {missing} missing' if missing else ''})"
 
 
+def snap_text(text):
+    fields = {"content": digest(text.as_string()), "register": fmt(text.use_module)}
+    if text.filepath:
+        fields["file"] = text.filepath
+    custom_props(text, fields)
+    return fields
+
+
 def snap_image(img):
     f = {"source": img.source, "file": file_name(img), "color space": img.colorspace_settings.name,
          "alpha": img.alpha_mode, "packed": fmt(bool(img.packed_file))}
@@ -563,6 +572,9 @@ def snap_image(img):
     # No pixel size: img.size is only known once Blender has loaded the pixels, which depends on what the
     # viewport drew this session, so it showed as "1024×1024 → —" on untouched images. The content hash
     # (or the generated size) already catches a resize.
+    script = getattr(img, "ts_bake_script", None)
+    if script:
+        f["bake script"] = ref(script)
     custom_props(img, f)
     return f
 
@@ -663,7 +675,7 @@ SNAPPERS = {
     "OBJECT": snap_object, "MESH": snap_mesh, "MATERIAL": snap_material, "IMAGE": snap_image,
     "NODETREE": snap_node_group, "CAMERA": snap_camera, "LIGHT": snap_generic, "ACTION": snap_action,
     "ARMATURE": snap_armature, "CURVE": snap_curve, "WORLD": snap_world, "COLLECTION": snap_collection,
-    "SCENE": snap_scene,
+    "SCENE": snap_scene, "TEXT": snap_text,
 }
 
 
@@ -674,11 +686,18 @@ def snapshot(owned, rename=None):
     """{(cat, name): fields} for every ID for which owned(id) is true. rename(id) -> the name used for
     the IDs it refers to (default: their own)."""
     global _rename
+    # Blender stores extension pointers outside ID.keys(). Expose the saved
+    # field just for this read when Texture Sets isn't enabled (e.g. the CLI).
+    temporary = not hasattr(bpy.types.Image, "ts_bake_script") and bool(bpy.data.texts)
+    if temporary:
+        bpy.types.Image.ts_bake_script = bpy.props.PointerProperty(type=bpy.types.Text)
     _rename = rename
     try:
         return _snapshot(owned)
     finally:
         _rename = None
+        if temporary:
+            del bpy.types.Image.ts_bake_script
 
 
 def _snapshot(owned):

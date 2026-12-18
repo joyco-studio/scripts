@@ -122,10 +122,7 @@ def cat_of(idb):
 
 def _attr_of(idb):
     t = idb.id_type  # 'OBJECT', 'MESH', 'NODETREE', ...
-    return {"OBJECT": "objects", "MESH": "meshes", "MATERIAL": "materials", "IMAGE": "images",
-            "NODETREE": "node_groups", "CAMERA": "cameras", "LIGHT": "lights", "ACTION": "actions",
-            "ARMATURE": "armatures", "CURVE": "curves", "FONT": "curves", "WORLD": "worlds",
-            "COLLECTION": "collections", "SCENE": "scenes"}.get(t)
+    return snapshot.CAT_ATTR.get("CURVE" if t == "FONT" else t)
 
 
 def get_current(cat, name):
@@ -331,11 +328,11 @@ def close_library():
 
 
 def choosable(e):
-    """Rows where Current / Incoming is a real choice. Types other than objects that exist on one
+    """Rows where Current / Incoming is a real choice. Types other than objects and texts that exist on one
     side only come along with (or stay with) the objects that use them."""
     if e.cat == "COLLECTION":
         return False
-    if e.cat == "OBJECT":
+    if e.cat in {"OBJECT", "TEXT"}:
         return e.status != diff.SAME
     return e.status in (diff.CHANGED, diff.RENAMED)
 

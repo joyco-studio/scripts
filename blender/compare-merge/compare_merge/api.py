@@ -195,13 +195,15 @@ def mesh_stats(e):
 
 
 def used_by(e):
-    """Names of current/incoming objects that use this data-block (for non-object rows)."""
+    """Names of users on either side, including images referencing a Text block."""
     out = set()
     for idb in (ses.get_current(e.cat, e.current), ses.get_incoming(e.cat, e.incoming)):
         if idb is None:
             continue
         for user in bpy.data.user_map(subset=[idb]).get(idb, ()):
-            if isinstance(user, bpy.types.Object) and not ses.is_draft(user):
+            if e.cat == "TEXT" and isinstance(user, bpy.types.Image):
+                out.add(user.name)
+            elif isinstance(user, bpy.types.Object) and not ses.is_draft(user):
                 out.add(user.name)
             elif isinstance(user, (bpy.types.Mesh, bpy.types.Material, bpy.types.Curve)):
                 for u2 in bpy.data.user_map(subset=[user]).get(user, ()):

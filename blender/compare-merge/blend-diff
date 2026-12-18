@@ -20,7 +20,7 @@ CURRENT="$1"; shift
 RESULT="$(mktemp -t blend-diff.XXXXXX)"
 trap 'rm -f "$RESULT"' EXIT
 set +e
-CM_RESULT="$RESULT" "$BLENDER" -b "$CURRENT" --factory-startup --python-exit-code 1 \
+CM_RESULT="$RESULT" "$BLENDER" -b --factory-startup --disable-autoexec "$CURRENT" --python-exit-code 1 \
   --python "$DIR/blend_diff.py" -- "$@" 1>&2
 CODE=$?
 set -e

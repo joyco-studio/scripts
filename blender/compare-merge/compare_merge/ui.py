@@ -737,6 +737,8 @@ class CM_PT_details(CM_Panel, bpy.types.Panel):
             stats = api.mesh_stats(e)
             if stats:
                 layout.label(text=stats, icon="VERTEXSEL")
+        if e.cat == "TEXT" and S.incoming_snap.get(("TEXT", e.incoming), {}).get("register") == "on":
+            layout.label(text="Incoming Text has Register enabled", icon="ERROR")
         if e.cat != "OBJECT":
             users = api.used_by(e)
             if users:

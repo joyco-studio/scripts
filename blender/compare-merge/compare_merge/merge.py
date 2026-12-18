@@ -27,7 +27,7 @@ from .session import S
 
 
 def plan(choices):
-    """(entries to bring, objects to remove, scene entries) for {entry index: choice}."""
+    """(entries to bring, entries to remove, scene entries) for {entry index: choice}."""
     bring, remove, scenes = [], [], []
     for idx, c in choices.items():
         e = S.entries[idx]
@@ -43,7 +43,7 @@ def plan(choices):
                         and S.entries[dep] not in bring:
                     bring.append(S.entries[dep])
         elif e.status == diff.ONLY_CURRENT:
-            if e.cat == "OBJECT":
+            if e.cat in {"OBJECT", "TEXT"}:
                 remove.append(e)
         elif e not in bring:
             bring.append(e)
@@ -180,8 +180,13 @@ def run(job, path, names, bring, remove, scene_entries, chosen, mixed, member, i
         if idx is None:
             continue  # untracked (shape keys, textures...): stays with whoever uses it
         e = S.entries[idx]
+        if e.cat == "TEXT" and (e.cat, e.incoming) in chosen:
+            # Standalone texts must survive orphan cleanup and the next save.
+            n.use_fake_user = True
         if e.status == diff.ONLY_INCOMING:
-            if e.cat == "OBJECT" and (e.cat, e.incoming) not in chosen:
+            if e.cat == "TEXT" and (e.cat, e.incoming) not in chosen:
+                dropped.append(n)
+            elif e.cat == "OBJECT" and (e.cat, e.incoming) not in chosen:
                 # Appended only because a picked object uses it (parent, modifier target), but its
                 # row says Skip: it goes, and its children keep their place in the world (below).
                 skipped.append(n)
@@ -270,8 +275,15 @@ def run(job, path, names, bring, remove, scene_entries, chosen, mixed, member, i
         gone |= {o.as_pointer() for o in skipped}
         bpy.data.batch_remove(skipped)
 
-    removed = 0
+    removed = removed_texts = 0
     for e in remove:
+        if e.cat == "TEXT":
+            text = local("TEXT", e.current)
+            if text is not None:
+                bpy.data.texts.remove(text)
+                job.touched = True
+                removed_texts += 1
+            continue
         ob = local("OBJECT", e.current)
         if ob is None:
             continue
@@ -319,6 +331,11 @@ def run(job, path, names, bring, remove, scene_entries, chosen, mixed, member, i
         parts.append(f"{added} objects added")
     if removed:
         parts.append(f"{removed} objects removed")
+    added_texts = sum(1 for n in kept if alive(n) and isinstance(n, bpy.types.Text))
+    if added_texts:
+        parts.append(f"{added_texts} Text added")
+    if removed_texts:
+        parts.append(f"{removed_texts} Text removed")
     if scene_entries:
         parts.append("scene settings")
     return "Merged: " + (", ".join(parts) or "no changes")

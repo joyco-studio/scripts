@@ -9,10 +9,12 @@ import bpy
 from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
 
 if __package__:
+    from . import custom
     from .targets import bind, nodes, plan
 else:
     # Blender executes the background worker as a standalone script.
     sys.path.insert(0, str(Path(__file__).parent))
+    import custom
     from targets import bind, nodes, plan
 
 
@@ -24,6 +26,10 @@ def properties():
     bpy.types.Image.ts_exclude = PointerProperty(
         type=bpy.types.Collection, name="Exclude contributors",
         description="Exclude this collection and its children from this map's lighting",
+    )
+    bpy.types.Image.ts_bake_script = PointerProperty(
+        type=bpy.types.Text, name="Bake Script",
+        description="Internal Blender Text defining bake(context). Only run reviewed, trusted code",
     )
     bpy.types.Image.ts_pass = EnumProperty(name="Optional preset", items=[
         ('KEEP', "Keep existing", "Leave this image untouched"),
@@ -39,6 +45,7 @@ def properties():
         ('TRANSFER_NORMAL', "Transfer normals", "Resize baked normals and normalize each vector"),
         ('TRANSFER_MR', "Transfer roughness + metal", "Pack white, roughness and metallic into RGB"),
         ('ATLAS', "Atlas recipe", "Transfer regions or reproject saved lighting"),
+        ('CUSTOM', "Custom script", "Generate pixels with an internal Blender Text"),
     ])
 
 
@@ -55,7 +62,13 @@ def draw(layout, material):
             row = body.row(align=True)
             row.prop(image, "ts_pass", text="")
             if image.ts_pass != 'KEEP':
-                row.operator("texture_sets.bake", text="Bake").image_name = image.name
+                label = "Run Script" if image.ts_pass == 'CUSTOM' else "Bake"
+                row.operator("texture_sets.bake", text=label).image_name = image.name
+                if image.ts_pass == 'CUSTOM':
+                    script = body.row(align=True)
+                    script.prop(image, "ts_bake_script", text="")
+                    if image.ts_bake_script:
+                        script.operator("texture_sets.open_script", text="Open Script").image_name = image.name
                 if image.ts_pass == 'ATLAS':
                     source = image.get('ts_atlas', {}).get('source')
                     body.label(text=f"Source: {source.name}" if source else "Missing atlas source")
@@ -76,7 +89,7 @@ def recipe_inputs(image, jobs):
             if recipe.get(key) in jobs}
 
 
-def bake_maps(images):
+def bake_maps(images, *, allow_scripts=False):
     """Stage all maps before changing any links. Each pass starts with the saved scene."""
     from . import run_copy
 
@@ -90,7 +103,12 @@ def bake_maps(images):
     sets = materials(bpy.context.scene)
     jobs = {}
     filenames = set()
+    approvals = {}
     for image in images:
+        if image.ts_pass == 'CUSTOM':
+            if not allow_scripts:
+                raise ValueError("Review the embedded Python scripts and explicitly allow execution")
+            approvals[image] = custom.script_digest(image)
         if image.is_dirty or image.source not in {'FILE', 'GENERATED'} or not all(image.size):
             raise ValueError(f"{image.name}: use a saved or packed, single-image target")
         links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
@@ -122,7 +140,7 @@ def bake_maps(images):
                 output = Path(folder) / (str(index) + Path(name).suffix)
                 paths = {key: outputs[src] for key, src in inputs[image].items()}
                 run_copy(Path(bpy.data.filepath), "bake.py", output, image.name,
-                         bpy.context.view_layer.name, json.dumps(paths))
+                         bpy.context.view_layer.name, json.dumps(paths), approvals.get(image, ""))
                 outputs[image] = str(output)
                 result = bpy.data.images.load(str(output), check_existing=False)
                 staged[image] = result
@@ -135,8 +153,10 @@ def bake_maps(images):
                     raise ValueError("Could not pack the bake")
                 result.filepath_raw = "//TextureSets/" + name
                 result.name = name
-                if 'ts_atlas' in image:
-                    result['ts_atlas'] = image['ts_atlas'].to_dict()
+                # Preserve script inputs and atlas recipes across replacement.
+                for key, value in image.items():
+                    result[key] = value
+                result.ts_bake_script = image.ts_bake_script
                 result.ts_pass = image.ts_pass
                 result.ts_exclude = image.ts_exclude
         # Refresh references even for recipes outside this batch. Keep the
@@ -181,13 +201,42 @@ class TS_OT_bake(bpy.types.Operator):
     image_name: StringProperty(options={'SKIP_SAVE'})
     material_name: StringProperty(options={'SKIP_SAVE'})
 
-    def execute(self, context):
+    allow_scripts: BoolProperty(name="I trust these scripts", options={'SKIP_SAVE'})
+
+    def images(self, context):
+        if self.all_sets or self.material_name:
+            sets = materials(context.scene) if self.all_sets else [bpy.data.materials[self.material_name]]
+            return list(dict.fromkeys(n.image for mat in sets for n in nodes(mat) if n.image.ts_pass != 'KEEP'))
+        return [bpy.data.images[self.image_name]]
+
+    def invoke(self, context, event):
+        self.allow_scripts = False
         try:
-            if self.all_sets or self.material_name:
-                sets = materials(context.scene) if self.all_sets else [bpy.data.materials[self.material_name]]
-                results = bake_maps(n.image for mat in sets for n in nodes(mat) if n.image.ts_pass != 'KEEP')
-            else:
-                results = bake_maps([bpy.data.images[self.image_name]])
+            self.scripts = custom.scripts_for(self.images(context))
+        except (KeyError, ValueError) as exc:
+            self.report({'ERROR'}, str(exc))
+            return {'CANCELLED'}
+        if self.scripts:
+            return context.window_manager.invoke_props_dialog(
+                self, width=460, title="Run embedded Python?", confirm_text="Run Bake", cancel_default=True)
+        return self.execute(context)
+
+    def draw(self, context):
+        self.layout.label(text="Scripts can access files and run commands on this computer.", icon='ERROR')
+        for name in self.scripts:
+            image = bpy.data.images.get(name)
+            if image and image.ts_bake_script:
+                self.layout.label(text=f"{image.ts_bake_script.name}  →  {name}")
+        self.layout.prop(self, "allow_scripts")
+
+    def execute(self, context):
+        allow = self.allow_scripts
+        self.allow_scripts = False
+        try:
+            images = self.images(context)
+            if hasattr(self, 'scripts') and self.scripts != custom.scripts_for(images):
+                raise ValueError("Bake scripts changed. Review them again")
+            results = bake_maps(images, allow_scripts=allow)
         except (OSError, KeyError, ValueError, RuntimeError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
@@ -209,7 +258,7 @@ def base_color(tree, name):
     tree.links.new(emit.outputs[0], output.inputs['Surface'])
 
 
-def worker(scene_name, output, image_name, layer_name, inputs):
+def worker(scene_name, output, image_name, layer_name, inputs, approved_digest):
     properties()
     bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material)
     bpy.types.Object.ts_include = BoolProperty()
@@ -217,8 +266,11 @@ def worker(scene_name, output, image_name, layer_name, inputs):
     bpy.context.window.scene = scene
     layer = scene.view_layers[layer_name]
     bpy.context.window.view_layer = layer
-    scene.render.engine = 'CYCLES'
     image = bpy.data.images[image_name]
+    if approved_digest and image.ts_pass != 'CUSTOM':
+        raise ValueError("Bake method changed. Review and save the scene again")
+    if image.ts_pass != 'CUSTOM':
+        scene.render.engine = 'CYCLES'
     target = plan(scene, image)
     if image.ts_pass == 'ATLAS' or image.ts_pass.startswith('TRANSFER_'):
         if image.ts_pass == 'ATLAS':
@@ -228,14 +280,19 @@ def worker(scene_name, output, image_name, layer_name, inputs):
             return build(image, target.receivers, target.materials, target.uv_layer, output)
         from transfer import transfer
         return transfer(image, target.receivers, target.materials, target.uv_layer, scene.render.bake.margin, output)
-    atlas = bpy.data.images.new("Bake result", *image.size, float_buffer=output.endswith('.exr'))
+    atlas = bpy.data.images.new("Bake result", *image.size, alpha=image.ts_pass == 'CUSTOM',
+                                float_buffer=output.endswith('.exr'))
     atlas.colorspace_settings.name = color_space(image)
-    if image.ts_pass == 'BASE_COLOR':
-        for mat in scene_materials(target.receivers):
-            if mat.ts_set in target.materials and mat.node_tree:
-                base_color(mat.node_tree, mat.name)
-    with bind(target, atlas):
-        bake_preset(scene, image, atlas, target.uv_layer)
+    if image.ts_pass == 'CUSTOM':
+        atlas.alpha_mode = image.alpha_mode
+        custom.run(target, atlas, approved_digest)
+    else:
+        if image.ts_pass == 'BASE_COLOR':
+            for mat in scene_materials(target.receivers):
+                if mat.ts_set in target.materials and mat.node_tree:
+                    base_color(mat.node_tree, mat.name)
+        with bind(target, atlas):
+            bake_preset(scene, image, atlas, target.uv_layer)
     atlas.file_format = 'OPEN_EXR' if output.endswith('.exr') else 'PNG'
     atlas.filepath_raw = output
     atlas.save()
