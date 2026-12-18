@@ -4,10 +4,10 @@
   "data": [
     {
       "schema_version": "1.0.0",
-      "id": "compare_merge",
-      "name": "Compare & Merge",
-      "tagline": "Diff two versions of a .blend, preview them and merge",
-      "version": "0.3.3",
+      "id": "texture_sets",
+      "name": "Texture Sets",
+      "tagline": "Preview baked materials and export color-coded GLBs",
+      "version": "0.2.0",
       "type": "add-on",
       "maintainer": "JOYCO",
       "license": [
@@ -15,16 +15,16 @@
       ],
       "blender_version_min": "5.1.0",
       "permissions": {
-        "files": "Read the .blend file you choose to compare with"
+        "files": "Copy the saved scene and write the chosen GLB"
       },
       "tags": [
         "Scene",
         "Import-Export",
         "Pipeline"
       ],
-      "archive_url": "./compare_merge-0.3.3.zip",
-      "archive_size": 51052,
-      "archive_hash": "sha256:43c351d9fbb5a1def858fec3e4d1f25152aff5df24fb7d44d8bc7385bcde1a5c"
+      "archive_url": "./texture_sets-0.2.0.zip",
+      "archive_size": 5633,
+      "archive_hash": "sha256:47bdd0218a01dde95df775f03491a2fc8dfaee6279c46a7993282661e637d6bb"
     },
     {
       "schema_version": "1.0.0",
@@ -49,6 +49,30 @@
       "archive_url": "./texel_coverage-0.3.0.zip",
       "archive_size": 67034,
       "archive_hash": "sha256:7293ee64e10594a7901907a5dd97d99548f0c9c7858da13a77a1f9d74dfd2d01"
+    },
+    {
+      "schema_version": "1.0.0",
+      "id": "compare_merge",
+      "name": "Compare & Merge",
+      "tagline": "Diff two versions of a .blend, preview them and merge",
+      "version": "0.3.3",
+      "type": "add-on",
+      "maintainer": "JOYCO",
+      "license": [
+        "SPDX:GPL-3.0-or-later"
+      ],
+      "blender_version_min": "5.1.0",
+      "permissions": {
+        "files": "Read the .blend file you choose to compare with"
+      },
+      "tags": [
+        "Scene",
+        "Import-Export",
+        "Pipeline"
+      ],
+      "archive_url": "./compare_merge-0.3.3.zip",
+      "archive_size": 51052,
+      "archive_hash": "sha256:43c351d9fbb5a1def858fec3e4d1f25152aff5df24fb7d44d8bc7385bcde1a5c"
     }
   ]
 }
