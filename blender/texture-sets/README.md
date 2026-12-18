@@ -13,6 +13,22 @@ Export reads the saved file. A background Blender process works on a temporary s
 
 UV layout, channel packing, mobile variants and game-specific shaders remain separate. The GLB export applies modifiers, includes cameras, custom attributes, skins and sampled animation, and omits morph targets. Use the normal exporter for assets needing other settings.
 
+## Agent discovery
+
+The extension ships its [agent guide](texture_sets/AGENT_GUIDE.md). Install the discovery skill separately from [JOYCO Agent Skills](https://github.com/joyco-studio/skills) for agents that can run Python in Blender.
+
+```sh
+pnpx skills add joyco-studio/skills --skill blender-texture-sets
+```
+
+From Blender Python, read the guide shipped with the enabled version without locating the repository.
+
+```python
+import bpy, sys
+ts = sys.modules[bpy.types.TS_PT_sets.__module__]
+print(ts.agent_guide())
+```
+
 ## Native baking with Python or MCP
 
 Start by inspecting the current scene. The extension exposes Blender objects directly, so an agent can follow material links, examine shaders, inspect UVs and check the current lighting setup. These helpers work on the open scene, including unsaved changes. No preset is required.

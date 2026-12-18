@@ -1,6 +1,6 @@
 """Texture Sets for Blender and Python agents.
 
-Inspect list(bindings()) for included slots, source and set materials, images
+Read agent_guide() for the installed workflow. Inspect list(bindings()) for included slots, source and set materials, images
 and UV layers. Use Blender directly or temporarily bind a shared image with
 
     with texture_sets.prepare(image, destination=working_image) as target:
@@ -22,6 +22,11 @@ from . import bake
 from .targets import bindings, prepare
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
+
+
+def agent_guide():
+    """Return the bundled guide for agents working in Blender Python or MCP."""
+    return Path(__file__).with_name("AGENT_GUIDE.md").read_text(encoding="utf-8")
 
 
 def run_copy(source, script, output, *args):
