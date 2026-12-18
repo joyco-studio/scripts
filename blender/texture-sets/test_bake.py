@@ -52,7 +52,9 @@ def test(folder):
     bpy.context.object.data.energy = 3
     desk, floor = receiver("Desk", 0, 4)
     item, top = receiver("Pickable", 1, 2)
+    desk.data.materials.append(None)  # Leftover slot with no assigned faces.
     source = desk.data.materials[0]
+    item.data.materials.append(source)  # An unused set must not make this a receiver.
     original = floor.image
     original_bytes = original.pixels[:]
     path = folder / "scene.blend"

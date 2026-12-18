@@ -4,6 +4,7 @@ import sys
 import tempfile
 
 import bpy
+import numpy as np
 from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringProperty
 
 
@@ -55,14 +56,20 @@ def draw(layout, material):
             body.operator("texture_sets.bake", text="Bake Set").material_name = material.name
 
 
-def bindings(scene, image):
-    sets = {mat.ts_set for obj in scene.objects if obj.ts_include and obj.type == 'MESH'
-            for mat in obj.data.materials if mat and mat.ts_set}
-    return [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
+def used_slots(mesh):
+    indices = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", indices)
+    return [int(i) for i in np.unique(indices) if i < len(mesh.materials)]
 
 
 def plan(scene, image):
-    links = bindings(scene, image)
+    meshes = {obj.data for obj in scene.objects if obj.type == 'MESH' and obj.ts_include}
+    mesh_sets = {}
+    for mesh in meshes:
+        materials = (mesh.materials[i] for i in used_slots(mesh))
+        mesh_sets[mesh] = {mat.ts_set for mat in materials if mat and mat.ts_set}
+    sets = set().union(*mesh_sets.values())
+    links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
     if not links or image.ts_pass == 'KEEP':
         raise ValueError("Choose a bake pass on an included texture set")
     if any(not mat.is_editable for mat, _ in links):
@@ -82,7 +89,7 @@ def plan(scene, image):
     for obj in scene.objects:
         if obj.type != 'MESH' or not obj.ts_include:
             continue
-        if not any(m and m.ts_set in targets for m in obj.data.materials):
+        if targets.isdisjoint(mesh_sets[obj.data]):
             continue
         if uv not in obj.data.uv_layers:
             raise ValueError(f"{obj.name}: missing {uv}")
@@ -221,7 +228,8 @@ def worker(scene_name, output, image_name, layer_name):
         obj.select_set(True)
         if not obj.select_get():
             raise ValueError(f"{obj.name}: enable selection")
-        for slot in obj.material_slots:
+        for index in used_slots(obj.data):
+            slot = obj.material_slots[index]
             mat = slot.material
             if not mat or slot.link != 'DATA' or not mat.node_tree:
                 raise ValueError(f"{obj.name}: use data-linked shader materials")
