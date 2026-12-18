@@ -1,5 +1,11 @@
 # texture-sets
 
+## 0.4.0
+
+### Minor Changes
+
+- a33b44b: Assign a Blender Text script to an image and run it on its own or as part of a texture set. Review and approve embedded Python before each run. The packed result retains the script for later bakes.
+
 ## 0.3.0
 
 ### Minor Changes

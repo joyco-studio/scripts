@@ -1,6 +1,6 @@
 {
   "name": "texture-sets",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Preview baked materials and export texture-free GLBs from Blender",
   "blender": {
