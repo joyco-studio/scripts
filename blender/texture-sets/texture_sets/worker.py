@@ -1,10 +1,12 @@
 """Only run in the disposable background process."""
-import json
-import struct
+from pathlib import Path
 import sys
 
 import bpy
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).parent))
+import manifest
 
 
 def prepare(mesh):
@@ -41,6 +43,9 @@ def prepare(mesh):
 class glTF2ExportUserExtension:
     """Keep small UV islands intact through downstream Draco compression."""
 
+    def gather_asset_hook(self, asset, *args):
+        asset.extras = {**(asset.extras or {}), "joyco": manifest.stamp(digest)}
+
     def gather_mesh_hook(self, mesh, *args):
         for primitive in mesh.primitives:
             if not primitive.material or primitive.material.name not in precise:
@@ -58,7 +63,14 @@ class glTF2ExportUserExtension:
 precise = set()
 
 
-def main(scene_name, output):
+def main(scene_name, output, bundle_source=""):
+    global digest
+    digest = manifest.blend_hash(bpy.data.filepath)
+    if bundle_source:
+        import bake
+        import bundle
+        bake.properties()
+        bundle.properties()
     bpy.types.Material.ts_u16 = bpy.props.BoolProperty()
     bpy.types.Material.ts_set = bpy.props.PointerProperty(type=bpy.types.Material)
     bpy.types.Object.ts_include = bpy.props.BoolProperty()
@@ -108,6 +120,9 @@ def main(scene_name, output):
     names = {mat.name.removeprefix("TS.") for mat in targets}
     if "" in names or len(names) != len(targets):
         raise ValueError("Choose unique, non-empty exported material names")
+    if bundle_source:
+        sets = bundle.export_maps(targets, Path(output).parent)
+        metrics = bundle.measure(objects, scene)
     for mat in targets:
         # Build a flat PBR material independently of the artist's preview graph.
         if mat.node_tree is None:
@@ -123,8 +138,7 @@ def main(scene_name, output):
         mat.rename(name, mode='ALWAYS')
         if mat.ts_u16:
             precise.add(name)
-    if precise:
-        bpy.context.preferences.addons.new().module = __name__
+    bpy.context.preferences.addons.new().module = __name__
     bpy.ops.export_scene.gltf(
         filepath=output, export_format='GLB', use_selection=True,
         export_apply=True, export_attributes=True, export_cameras=True,
@@ -132,12 +146,10 @@ def main(scene_name, output):
         export_vertex_color='ACTIVE',
     )
     # Blender can swallow hook exceptions. Check every emitted primitive.
+    doc = manifest.read_glb(Path(output))
+    if doc['asset'].get('extras', {}).get('joyco') != manifest.stamp(digest):
+        raise ValueError("Failed to stamp GLB source hash")
     if precise:
-        with open(output, "rb") as stream:
-            stream.seek(12)
-            length, = struct.unpack("<I", stream.read(4))
-            stream.seek(20)
-            doc = json.loads(stream.read(length))
         for mesh in doc["meshes"]:
             for primitive in mesh["primitives"]:
                 if "material" not in primitive:
@@ -147,6 +159,8 @@ def main(scene_name, output):
                     uv = doc["accessors"][primitive["attributes"]["TEXCOORD_0"]]
                     if uv["componentType"] != 5123 or not uv.get("normalized"):
                         raise ValueError(f"Could not normalize Bake0 for {name}")
+    if bundle_source:
+        bundle.write(output, bundle_source, digest, sets, metrics, doc)
 
 
 if __name__ == "__main__":
