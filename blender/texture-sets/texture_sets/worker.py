@@ -1,4 +1,6 @@
 """Only run in the disposable background process."""
+import json
+import struct
 import sys
 
 import bpy
@@ -8,21 +10,22 @@ import numpy as np
 def prepare(mesh):
     if not mesh.materials:
         return
+    faces = np.empty(len(mesh.polygons), dtype=np.int32)
+    mesh.polygons.foreach_get("material_index", faces)
     targets = []
-    slots = []
-    for source in mesh.materials:
+    slots = np.zeros(len(mesh.materials), dtype=np.int32)
+    for index in np.unique(faces):
+        source = mesh.materials[int(index)]
         target = source and source.ts_set
         if source and not target:
             raise ValueError(f"{mesh.name}: assign a baked material to {source.name}")
         if target not in targets:
             targets.append(target)
-        slots.append(targets.index(target))
-    faces = np.empty(len(mesh.polygons), dtype=np.int32)
-    mesh.polygons.foreach_get("material_index", faces)
+        slots[index] = targets.index(target)
     mesh.materials.clear()
     for target in targets:
         mesh.materials.append(target)
-    mesh.polygons.foreach_set("material_index", np.array(slots, dtype=np.int32)[faces])
+    mesh.polygons.foreach_set("material_index", slots[faces])
     if mesh.uv_layers and "Bake0" not in mesh.uv_layers:
         raise ValueError(f"{mesh.name}: missing Bake0")
     for layer in list(mesh.uv_layers)[::-1]:
@@ -37,7 +40,6 @@ def prepare(mesh):
 
 class glTF2ExportUserExtension:
     """Keep small UV islands intact through downstream Draco compression."""
-    pending = set()
 
     def gather_mesh_hook(self, mesh, *args):
         for primitive in mesh.primitives:
@@ -51,7 +53,6 @@ class glTF2ExportUserExtension:
                 uv.buffer_view.data = np.rint(data * 65535).astype('<u2').tobytes()
                 uv.normalized = True
                 uv.component_type = 5123
-            self.pending.discard(primitive.material.name)
 
 
 precise = set()
@@ -63,7 +64,7 @@ def main(scene_name, output):
     bpy.types.Object.ts_include = bpy.props.BoolProperty()
     scene = bpy.data.scenes[scene_name]
     bpy.context.window.scene = scene
-    meshes = set()
+    objects = []
     for obj in scene.objects:
         if obj.ts_include:
             if obj.name not in bpy.context.view_layer.objects:
@@ -76,11 +77,31 @@ def main(scene_name, output):
                         slot.link = 'DATA'
                 if any(slot.link == 'OBJECT' for slot in obj.material_slots):
                     raise ValueError(f"{obj.name}: use data-linked materials")
-                meshes.add(obj.data)
+                objects.append(obj)
         if obj.name in bpy.context.view_layer.objects:
             obj.select_set(obj.ts_include)
         if obj.ts_include and not obj.select_get():
             raise ValueError(f"{obj.name}: enable collection selection")
+    # Evaluate all modifiers against the original slot indices and UV layers.
+    # Like the glTF exporter, leave armatures for skinning.
+    evaluated = {}
+    for obj in objects:
+        if not any(mod.type != 'ARMATURE' for mod in obj.modifiers):
+            continue
+        armatures = [(mod, mod.show_viewport) for mod in obj.modifiers if mod.type == 'ARMATURE']
+        for mod, _ in armatures:
+            mod.show_viewport = False
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        evaluated[obj] = bpy.data.meshes.new_from_object(
+            obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph)
+        for mod, visible in armatures:
+            mod.show_viewport = visible
+    for obj, mesh in evaluated.items():
+        for mod in list(obj.modifiers):
+            if mod.type != 'ARMATURE':
+                obj.modifiers.remove(mod)
+        obj.data = mesh
+    meshes = {obj.data for obj in objects}
     for mesh in meshes:
         prepare(mesh)
     targets = {mat for mesh in meshes for mat in mesh.materials if mat}
@@ -103,7 +124,6 @@ def main(scene_name, output):
         if mat.ts_u16:
             precise.add(name)
     if precise:
-        glTF2ExportUserExtension.pending.update(precise)
         bpy.context.preferences.addons.new().module = __name__
     bpy.ops.export_scene.gltf(
         filepath=output, export_format='GLB', use_selection=True,
@@ -111,8 +131,22 @@ def main(scene_name, output):
         export_image_format='NONE', export_bake_animation=True, export_morph=False,
         export_vertex_color='ACTIVE',
     )
-    if glTF2ExportUserExtension.pending:
-        raise ValueError(f"Could not normalize Bake0 for {glTF2ExportUserExtension.pending}")
+    # Blender can swallow hook exceptions. Check every emitted primitive.
+    if precise:
+        with open(output, "rb") as stream:
+            stream.seek(12)
+            length, = struct.unpack("<I", stream.read(4))
+            stream.seek(20)
+            doc = json.loads(stream.read(length))
+        for mesh in doc["meshes"]:
+            for primitive in mesh["primitives"]:
+                if "material" not in primitive:
+                    continue
+                name = doc["materials"][primitive["material"]]["name"]
+                if name in precise:
+                    uv = doc["accessors"][primitive["attributes"]["TEXCOORD_0"]]
+                    if uv["componentType"] != 5123 or not uv.get("normalized"):
+                        raise ValueError(f"Could not normalize Bake0 for {name}")
 
 
 if __name__ == "__main__":

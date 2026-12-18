@@ -35,10 +35,6 @@ permissions:
   contents: write
   pages: write # request a Pages build after pushing gh-pages
 
-env:
-  BLENDER_SERIES: "5.2"
-  BLENDER_VERSION: "5.2.4"
-
 jobs:
   publish:
     name: Build and publish
@@ -59,30 +55,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Cache Blender download
-        id: blender-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/blender.tar.xz
-          key: blender-${{ env.BLENDER_VERSION }}-linux-x64
-
-      - name: Download Blender ${{ env.BLENDER_VERSION }}
-        if: steps.blender-cache.outputs.cache-hit != 'true'
-        run: >
-          curl -fsSL --retry 3 -o ~/blender.tar.xz
-          "https://download.blender.org/release/Blender${BLENDER_SERIES}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
-
-      - name: Install Blender
-        run: |
-          # Shared libraries the Blender binary links against, even in background mode.
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends \
-            libx11-6 libxext6 libxrender1 libxfixes3 libxi6 libxkbcommon0 libsm6 libice6 libgl1 libvulkan1
-          mkdir -p ~/blender
-          tar -xJf ~/blender.tar.xz -C ~/blender --strip-components=1
-          echo "$HOME/blender" >> "$GITHUB_PATH"
-          echo "BLENDER=$HOME/blender/blender" >> "$GITHUB_ENV"
-          ~/blender/blender --version
+      - uses: ./.github/actions/setup-blender
 
       - name: Validate, build and attach to the releases
         env:

@@ -106,6 +106,13 @@ class TS_OT_maps(bpy.types.Operator, ExportHelper):
         return {'FINISHED'}
 
 
+def restore_preview(obj):
+    if obj.get("ts_preview") and obj.is_editable:
+        for slot in obj.material_slots:
+            slot.link = 'DATA'
+        del obj["ts_preview"]
+
+
 class TS_OT_preview(bpy.types.Operator):
     bl_idname = "texture_sets.preview"
     bl_label = "Toggle Baked Preview"
@@ -119,9 +126,7 @@ class TS_OT_preview(bpy.types.Operator):
             return {'CANCELLED'}
         for obj in objects:
             if restore:
-                if obj.pop("ts_preview", False):
-                    for slot in obj.material_slots:
-                        slot.link = 'DATA'
+                restore_preview(obj)
             else:
                 for slot in obj.material_slots:
                     target = slot.material and slot.material.ts_set
@@ -175,6 +180,8 @@ def register():
 
 
 def unregister():
+    for obj in bpy.data.objects:
+        restore_preview(obj)
     bpy.types.TOPBAR_MT_file_export.remove(menu)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)

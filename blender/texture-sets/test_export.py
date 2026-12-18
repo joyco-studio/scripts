@@ -43,6 +43,22 @@ def test_export(folder):
     bpy.ops.texture_sets.preview()
     assert bpy.context.object.material_slots[0].material == original
     assert len(mesh.uv_layers) == 3
+    # Solidify must offset slot 0 to slot 1 (also shared), never slot 2.
+    mesh.polygons[0].material_index = 0
+    other = original.copy()
+    other.ts_set = bpy.data.materials.new("TS.unused")
+    other.ts_set.ts_u16 = True
+    mesh.materials.append(other)
+    bpy.context.object.modifiers.new("Shell", 'SOLIDIFY').material_offset = 1
+    modified = folder / "modified.blend"
+    bpy.ops.wm.save_as_mainfile(filepath=str(modified))
+    texture_sets.export_copy(modified, output)
+    glb = output.read_bytes()
+    length = struct.unpack_from("<I", glb, 12)[0]
+    doc = json.loads(glb[20:20 + length])
+    assert [m["name"] for m in doc["materials"]] == ["shared"]
+    primitive, = doc["meshes"][0]["primitives"]
+    assert doc["accessors"][primitive["indices"]]["count"] == 72
     original.ts_set = None
     invalid = folder / "unmapped.blend"
     bpy.ops.wm.save_as_mainfile(filepath=str(invalid))
@@ -55,7 +71,13 @@ def test_export(folder):
         else:
             raise AssertionError("Invalid export succeeded")
         assert invalid.read_bytes() == before and output.read_bytes() == glb
-    assert set(folder.iterdir()) == {source, invalid, output}
+    assert set(folder.iterdir()) == {source, modified, invalid, output}
+    original.ts_set = target
+    bpy.ops.texture_sets.preview()
+    obj = bpy.context.object
+    assert obj.material_slots[0].link == 'OBJECT'
+    texture_sets.unregister()
+    assert obj.material_slots[0].link == 'DATA' and not obj.get("ts_preview")
     print("PASS: preview, UVs, colors, grouping, isolation and failure cleanup")
 
 
@@ -64,4 +86,3 @@ if __name__ == "__main__":
     texture_sets.register()
     with tempfile.TemporaryDirectory() as path:
         test_export(Path(path))
-    texture_sets.unregister()
