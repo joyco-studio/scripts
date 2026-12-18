@@ -6,8 +6,8 @@
       "schema_version": "1.0.0",
       "id": "texture_sets",
       "name": "Texture Sets",
-      "tagline": "Preview baked materials and export color-coded GLBs",
-      "version": "0.2.0",
+      "tagline": "Bake and preview texture sets, then export color-coded GLBs",
+      "version": "0.3.0",
       "type": "add-on",
       "maintainer": "JOYCO",
       "license": [
@@ -15,16 +15,16 @@
       ],
       "blender_version_min": "5.1.0",
       "permissions": {
-        "files": "Copy the saved scene and write the chosen GLB"
+        "files": "Copy saved scenes and write baked maps, GLBs and ZIP files"
       },
       "tags": [
         "Scene",
         "Import-Export",
         "Pipeline"
       ],
-      "archive_url": "./texture_sets-0.2.0.zip",
-      "archive_size": 5633,
-      "archive_hash": "sha256:47bdd0218a01dde95df775f03491a2fc8dfaee6279c46a7993282661e637d6bb"
+      "archive_url": "./texture_sets-0.3.0.zip",
+      "archive_size": 21135,
+      "archive_hash": "sha256:ff8e17feb01e6d96affb71754c262286ffff61a6c9121caecca1da88474b60ea"
     },
     {
       "schema_version": "1.0.0",
