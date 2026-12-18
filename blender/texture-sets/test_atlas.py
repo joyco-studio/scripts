@@ -64,6 +64,26 @@ def test(folder):
     assert np.allclose(np.array(combined.image.pixels[:]).reshape(8, 8, 4), expected, atol=1/255)
     assert abs(encoded.image.pixels[0] - np.log2(129)/10) < 1/255
     assert np.allclose(np.array(tile.image.pixels[:]).reshape(8, 8, 4)[7, 0], expected[6, 1], atol=1/255)
+    # Submit the consumer first. It must see this run's pixels, even though
+    # the two workers load separate copies of the originally saved blend.
+    copy = target(mat, 'copy.png', source=tile.image, regions=[0, 0, 8, 8, 0, 0, 8, 8])
+    tile.image['ts_atlas']['regions'] = [3, 3, 2, 2, 1, 1, 2, 2]
+    bpy.ops.wm.save_as_mainfile(filepath=str(source))
+    texture_sets.bake.bake_maps([copy.image, tile.image])
+    assert copy.image['ts_atlas']['source'] == tile.image
+    assert np.allclose(copy.image.pixels[:], tile.image.pixels[:])
+    assert np.allclose(np.array(copy.image.pixels[:]).reshape(8, 8, 4)[7, 0], expected[4, 3], atol=1/255)
+    bpy.ops.wm.save_as_mainfile(filepath=str(source))
+    texture_sets.bake.bake_maps([tile.image])
+    assert copy.image['ts_atlas']['source'] == tile.image
+    tile.image['ts_atlas']['source'] = copy.image
+    try:
+        texture_sets.bake.bake_maps([tile.image, copy.image])
+    except ValueError as exc:
+        assert 'Circular' in str(exc)
+    else:
+        raise AssertionError("Circular recipes accepted")
+    tile.image['ts_atlas']['source'] = color
     saved = folder / 'baked.blend'
     bpy.ops.wm.save_as_mainfile(filepath=str(saved))
     bpy.ops.wm.open_mainfile(filepath=str(saved), load_ui=False)

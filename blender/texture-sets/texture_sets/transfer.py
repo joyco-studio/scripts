@@ -139,6 +139,11 @@ def channel_pixels(image, channel):
     return rgb[:, :, 0]
 
 
+def resize_tile(data, width, height):
+    data = resize_axis(data.swapaxes(0, 1), width).swapaxes(0, 1)
+    return resize_axis(data, height)
+
+
 def transfer(image, receivers, targets, uv, margin, output):
     if image.is_float:
         raise ValueError("Transfer requires a byte atlas")
@@ -152,12 +157,12 @@ def transfer(image, receivers, targets, uv, margin, output):
         if tile[:, :, 3].any():
             raise ValueError("Overlapping atlas tiles. Check UVs and bake margin")
         if image.ts_pass == 'TRANSFER_MR':
-            channels = [channel_pixels(src, channel) for src, _, channel in maps]
-            data = np.stack([np.full_like(channels[0], 255), *channels], axis=2)
+            data = np.full((h, w, 3), 255, np.uint8)
+            for index, (src, _, channel) in enumerate(maps, 1):
+                scalar = channel_pixels(src, channel)[:, :, None]
+                data[:, :, index] = resize_tile(scalar, w, h)[:, :, 0]
         else:
-            data = pixels(maps[0][0])
-        data = resize_axis(data.swapaxes(0, 1), w).swapaxes(0, 1)
-        data = resize_axis(data, h)
+            data = resize_tile(pixels(maps[0][0]), w, h)
         if image.ts_pass == 'TRANSFER_NORMAL':
             vectors = data.astype(np.float32) - 127.5
             vectors /= np.linalg.norm(vectors, axis=2, keepdims=True)

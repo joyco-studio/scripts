@@ -1,4 +1,6 @@
 """Optional bake presets and their isolated background worker."""
+from graphlib import CycleError, TopologicalSorter
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -68,6 +70,12 @@ def materials(scene):
             for mat in obj.data.materials if mat and mat.ts_set}
 
 
+def recipe_inputs(image, jobs):
+    recipe = image.get('ts_atlas', {})
+    return {key: recipe[key] for key in ('source', 'color', 'background')
+            if recipe.get(key) in jobs}
+
+
 def bake_maps(images):
     """Stage all maps before changing any links. Each pass starts with the saved scene."""
     from . import run_copy
@@ -81,6 +89,7 @@ def bake_maps(images):
     # determines which objects actually contribute faces to it.
     sets = materials(bpy.context.scene)
     jobs = {}
+    filenames = set()
     for image in images:
         if image.is_dirty or image.source not in {'FILE', 'GENERATED'} or not all(image.size):
             raise ValueError(f"{image.name}: use a saved or packed, single-image target")
@@ -91,16 +100,30 @@ def bake_maps(images):
             raise ValueError("Make the baked materials local before baking")
         ext = '.exr' if image.is_float or image.ts_pass in {'LIGHT', 'COMBINED'} else '.png'
         name = Path(bpy.path.basename(image.filepath) or image.name).with_suffix(ext).name
-        if name in jobs:
+        if name in filenames:
             raise ValueError(f"Duplicate bake output {name}")
-        jobs[name] = (image, links)
+        filenames.add(name)
+        jobs[image] = (name, links)
+
+    inputs = {image: recipe_inputs(image, jobs) if image.ts_pass == 'ATLAS' else {}
+              for image in jobs}
+    try:
+        order = list(TopologicalSorter({img: deps.values() for img, deps in inputs.items()}).static_order())
+    except CycleError as exc:
+        raise ValueError("Circular atlas recipe inputs") from exc
 
     staged = {}
+    outputs = {}
+    changed = []
     try:
         with tempfile.TemporaryDirectory() as folder:
-            for name, (image, links) in jobs.items():
-                output = Path(folder) / ("atlas" + Path(name).suffix)
-                run_copy(Path(bpy.data.filepath), "bake.py", output, image.name, bpy.context.view_layer.name)
+            for index, image in enumerate(order):
+                name, _ = jobs[image]
+                output = Path(folder) / (str(index) + Path(name).suffix)
+                paths = {key: outputs[src] for key, src in inputs[image].items()}
+                run_copy(Path(bpy.data.filepath), "bake.py", output, image.name,
+                         bpy.context.view_layer.name, json.dumps(paths))
+                outputs[image] = str(output)
                 result = bpy.data.images.load(str(output), check_existing=False)
                 staged[image] = result
                 result.colorspace_settings.name = color_space(image)
@@ -116,18 +139,30 @@ def bake_maps(images):
                     result['ts_atlas'] = image['ts_atlas'].to_dict()
                 result.ts_pass = image.ts_pass
                 result.ts_exclude = image.ts_exclude
-        for image, links in jobs.values():
+        # Refresh references even for recipes outside this batch. Keep the
+        # original images intact in case they are still used elsewhere.
+        owners = {staged.get(node.image, node.image) for mat in sets for node in nodes(mat)}
+        for owner in owners:
+            if not owner.is_editable or 'ts_atlas' not in owner:
+                continue
+            recipe = owner['ts_atlas']
+            for key, old in recipe_inputs(owner, jobs).items():
+                recipe[key] = staged[old]
+                changed.append((recipe, key, old))
+        for image, (_, links) in jobs.items():
             for _, node in links:
                 node.image = staged[image]
     except Exception:
-        for image, links in jobs.values():
+        for recipe, key, old in changed:
+            recipe[key] = old
+        for image, (_, links) in jobs.items():
             for _, node in links:
                 if node.image != image:
                     node.image = image
         for result in staged.values():
             bpy.data.images.remove(result)
         raise
-    return list(staged.values())
+    return [staged[image] for image in images]
 
 
 def color_space(image):
@@ -174,7 +209,7 @@ def base_color(tree, name):
     tree.links.new(emit.outputs[0], output.inputs['Surface'])
 
 
-def worker(scene_name, output, image_name, layer_name):
+def worker(scene_name, output, image_name, layer_name, inputs):
     properties()
     bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material)
     bpy.types.Object.ts_include = BoolProperty()
@@ -188,6 +223,8 @@ def worker(scene_name, output, image_name, layer_name):
     if image.ts_pass == 'ATLAS' or image.ts_pass.startswith('TRANSFER_'):
         if image.ts_pass == 'ATLAS':
             from atlas import build
+            for key, path in json.loads(inputs).items():
+                image['ts_atlas'][key] = bpy.data.images.load(path, check_existing=False)
             return build(image, target.receivers, target.materials, target.uv_layer, output)
         from transfer import transfer
         return transfer(image, target.receivers, target.materials, target.uv_layer, scene.render.bake.margin, output)

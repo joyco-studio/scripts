@@ -113,6 +113,8 @@ For lighting, supply an HDR `source` and `stops` to encode linear light as `log2
 
 For imported assets, a source UV name may instead refer to a corner vector attribute in top-left texture coordinates. Its third component on the light attribute stores an optional correction for destination V rounding. Reprojection uses the source mesh topology. Apply topology changes on a working copy before authoring these coordinates.
 
+When a batch includes both a recipe and its inputs, the inputs bake first. Baking just an input updates its reference in included recipes. Run the dependent recipes to refresh their pixels. Circular inputs in a batch are rejected.
+
 Atlas recipes reuse the lighting in their inputs. Update the input lightmap when lighting or shadow contributors change. Only Cycles recalculates lighting from the scene.
 
 ### Running presets from Python

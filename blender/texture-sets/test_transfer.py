@@ -11,10 +11,10 @@ import texture_sets
 from texture_sets.transfer import resize_axis
 
 
-def source_image(tree, folder, name, rgb):
-    image = bpy.data.images.new(name, 8, 8, alpha=False)
+def source_image(tree, folder, name, rgb, size=8):
+    image = bpy.data.images.new(name, size, size, alpha=False)
     image.colorspace_settings.name = 'Non-Color'
-    image.pixels[:] = (*[v / 255 for v in rgb], 1) * 64
+    image.pixels[:] = (*[v / 255 for v in rgb], 1) * (size * size)
     image.filepath_raw = str(folder / (name + '.png'))
     image.file_format = 'PNG'
     image.save()
@@ -69,6 +69,15 @@ def test(folder):
         kind = node.image.ts_pass.removeprefix('TRANSFER_')
         assert np.all(pixels[:8, :8] == expected[kind]), (kind, pixels[0, 0])
         assert not pixels[8:].any() and not pixels[:, 8:].any()
+    # Resample the scalar images independently before packing the channels.
+    artist = src.node_tree
+    metal = source_image(artist, folder, 'metal', (99, 99, 99), size=4)
+    artist.links.new(metal, shader.inputs['Metallic'])
+    mr = next(n for n in texture_sets.bake.nodes(target) if n.image.ts_pass == 'TRANSFER_MR')
+    bpy.ops.wm.save_as_mainfile(filepath=str(folder / 'mixed.blend'))
+    texture_sets.bake.bake_maps([mr.image])
+    packed = np.rint(np.array(mr.image.pixels[:]).reshape(16, 16, 4) * 255)
+    assert np.all(packed[:8, :8, :3] == (255, 55, 99))
     print("PASS: transfer from blank targets, filter, padding, normals and channel packing")
 
 
