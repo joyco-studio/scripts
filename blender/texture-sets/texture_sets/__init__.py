@@ -1,3 +1,14 @@
+"""Texture Sets for Blender and Python agents.
+
+Inspect list(bindings()) for included slots, source and set materials, images
+and UV layers. Use Blender directly or temporarily bind a shared image with
+
+    with texture_sets.prepare(image, destination=working_image) as target:
+        bpy.ops.object.bake(type='NORMAL', uv_layer=target.uv_layer)
+
+Run synchronously. See help(prepare) for selection and contribution options.
+Sidebar presets are optional. Only the caller decides when to pack or save.
+"""
 import json
 from pathlib import Path
 import shutil
@@ -8,6 +19,7 @@ from zipfile import ZipFile
 
 import bpy
 from . import bake
+from .targets import bindings, prepare
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
 
@@ -172,7 +184,7 @@ class TS_PT_sets(bpy.types.Panel):
                         hint.label(text="Export fails outside 0–1." if mat.ts_set.ts_u16
                                    else "Use only for UVs within 0–1.")
                 layout.label(text="Export UVs: Bake0, Bake1 (optional)")
-        layout.operator("texture_sets.bake", text="Bake All Sets").all_sets = True
+        layout.operator("texture_sets.bake", text="Run All Bake Presets").all_sets = True
         layout.operator("texture_sets.preview")
         layout.operator("export_scene.texture_sets")
         layout.operator("texture_sets.maps")

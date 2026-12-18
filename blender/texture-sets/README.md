@@ -13,13 +13,51 @@ Export reads the saved file. A background Blender process works on a temporary s
 
 UV layout, channel packing, mobile variants and game-specific shaders remain separate. The GLB export applies modifiers, includes cameras, custom attributes, skins and sampled animation, and omits morph targets. Use the normal exporter for assets needing other settings.
 
-## Bake directly into a set
+## Native baking with Python or MCP
 
-The image is the recipe. Its size controls the bake resolution. Its **Bake method** and optional **Exclude** collection are saved in the blend. Existing maps default to **Keep existing**, including externally baked images.
+Start by inspecting the current scene. The extension exposes Blender objects directly, so an agent can follow material links, examine shaders, inspect UVs and check the current lighting setup. These helpers work on the open scene, including unsaved changes. No preset is required.
+
+```python
+import bpy
+import sys
+
+# Resolve the enabled extension even when its repository name varies.
+texture_sets = sys.modules[bpy.types.TS_PT_sets.__module__]
+for row in texture_sets.bindings():
+    print(row.object.name, row.slot, row.source, row.material, row.image,
+          row.uv_layer, row.object.ts_contribute, row.image and row.image.ts_exclude)
+```
+
+Each row describes a data-linked source slot on an included mesh and a direct Image Texture node on its baked material. The inventory includes unused slots and **Keep existing** images. Missing mappings and indirect UV connections appear as `None`. Inspect `row.node` and `row.material.node_tree` for custom graphs. For a custom workflow such as baking to vertex colors, use this inventory alone and run Blender normally.
+
+For an image bake, `prepare` temporarily activates target nodes on the original shaders, directs unrelated slots to a scratch image and selects the receivers that share the atlas. It honors contribution settings and suspends baked preview. Pass the resolved UV layer to Blender. Choose your own engine, passes, shading, samples and bake options.
+
+```python
+# Example for a scene already using Cycles. Pick the actual image from bindings().
+image = bpy.data.images["props_normal.png"]
+working = bpy.data.images.new("Normal preview", *image.size, float_buffer=True)
+working.colorspace_settings.name = 'Non-Color'
+with texture_sets.prepare(image, destination=working) as target:
+    print(target.receivers, target.materials)
+    result = bpy.ops.object.bake(type='NORMAL', normal_space='OBJECT',
+                                 uv_layer=target.uv_layer, margin=8)
+    assert result == {'FINISHED'}
+```
+
+Inspect the working image before replacing any set links. The helper never saves, packs or swaps the result. **Omitting `destination` writes to the configured image in place**, even with **Keep existing**. Pixel changes survive exceptions. Use a separate destination for experiments.
+
+- `target.receivers` maps each receiving object to its used slot indices. `target.materials` holds the participating set materials. `target.image` is the actual destination.
+- Use `select=False` for custom selection and active object, including selected-to-active baking. Set up the source and receiver yourself. For a partial bake on a shared atlas preserve the other islands, for example with `use_clear=False` on an existing image.
+- Use `contributors=False` to leave render and ray visibility alone. Supply `uv_layer="MyUV"` to override direct UV Map discovery. GLB export still uses Bake0 and Bake1.
+- Run the bake synchronously inside the block. Temporary nodes, selection, visibility and preview overrides are restored when the block exits, including on errors. Work in Object Mode with editable data-linked materials. Avoid saving, reloading or deleting scene data inside the block.
+
+## Optional sidebar presets
+
+For repeatable jobs, choose a preset on the image. Its size controls the bake resolution. Its **Optional preset** and optional **Exclude** collection are saved in the blend. Existing maps default to **Keep existing**, including externally baked images.
 
 1. In the baked material, connect a **UV Map** node named for the UV layer (`Bake0` or `Bake1`) directly to each destination **Image Texture** vector input. Keep the shader's original texture coordinates on the source materials. Arrange non-overlapping islands for all receivers of each atlas before baking.
-2. Under **Texture Sets → Bake maps**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
-3. Set samples and bake margin in Blender. Save the blend, then use **Bake** for one image, **Bake Set** for all enabled images on that material, or **Bake All Sets** for every enabled map on included objects. Shared images run once. Keep all receiving meshes selectable and renderable. The active view layer, frame, lights and world come from the saved scene.
+2. Under **Texture Sets → Bake presets**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
+3. Set samples and bake margin in Blender. Save the blend, then use **Bake** for one image, **Bake Set** for all enabled images on that material, or **Run All Bake Presets** for every enabled map on included objects. Shared images run once. Keep all receiving meshes selectable and renderable. The active view layer, frame, lights and world come from the saved scene.
 4. Inspect with **Toggle Baked Preview**. Undo to reject the result or save to keep it. Pack or save any painted edits before rebaking. The worker reads the last saved file even in background mode.
 
 **Movable props.** Leave **Include in GLB** on for the headphones. Turn off **Contribute to bakes** on them, or put them in a collection and choose that collection in **Exclude** on just the desk lightmap. Bake the desk and headphones. The desk gets no permanent headphone shadow. The headphones receive light on their own map. If both use the same map, both are baked together with the excluded prop's secondary ray visibility disabled. Excluding a receiver also disables its own shadowing. Lights and occluders can contribute without being exported.
@@ -61,7 +99,7 @@ For imported assets, a source UV name may instead refer to a corner vector attri
 
 Atlas recipes reuse the lighting in their inputs. Update the input lightmap when lighting or shadow contributors change. Only Cycles recalculates lighting from the scene.
 
-### Python / MCP
+### Running presets from Python
 
 Use the same persistent Blender properties as the sidebar. For example, with an existing target set and prepared UVs, configure a recipe on a working copy.
 
@@ -95,6 +133,7 @@ From the repository root, run these commands with Blender on PATH.
 node scripts/blender-addons.mjs validate
 node scripts/blender-addons.mjs build texture-sets
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_native.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_transfer.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_atlas.py
