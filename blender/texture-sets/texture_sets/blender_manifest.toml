@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "texture_sets"
-version = "0.2.0"
+version = "0.3.0"
 name = "Texture Sets"
 tagline = "Bake and preview texture sets, then export color-coded GLBs"
 maintainer = "JOYCO"
