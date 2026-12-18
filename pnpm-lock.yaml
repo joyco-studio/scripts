@@ -18,6 +18,8 @@ importers:
 
   blender/texel-coverage: {}
 
+  blender/texture-sets: {}
+
   cli:
     dependencies:
       commander:

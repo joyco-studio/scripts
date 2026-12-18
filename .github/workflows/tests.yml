@@ -31,3 +31,11 @@ jobs:
 
       - name: Check Blender add-on versions
         run: pnpm blender:check
+
+  texture-sets:
+    name: Test Blender Texture Sets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-blender
+      - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
