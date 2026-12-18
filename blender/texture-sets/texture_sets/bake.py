@@ -153,8 +153,9 @@ def bake_maps(images, *, allow_scripts=False):
                     raise ValueError("Could not pack the bake")
                 result.filepath_raw = "//TextureSets/" + name
                 result.name = name
-                if 'ts_atlas' in image:
-                    result['ts_atlas'] = image['ts_atlas'].to_dict()
+                # Preserve script inputs and atlas recipes across replacement.
+                for key, value in image.items():
+                    result[key] = value
                 result.ts_bake_script = image.ts_bake_script
                 result.ts_pass = image.ts_pass
                 result.ts_exclude = image.ts_exclude

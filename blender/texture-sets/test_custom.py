@@ -17,7 +17,9 @@ def bake(context):
     assert context.uv_layer == 'Bake1'
     assert len(context.materials) == 1
     obj, = context.receivers
-    distance = obj.location.z
+    distance = obj.location.z * context.source['gain']
+    assert context.source['params']['offsets'][1] == 7
+    assert context.source['params']['receiver'] == obj
     obj.location.z = -10
     w, h = context.image.size
     context.image.pixels[:] = (distance, 0.25, 0.75, 0.5) * (w * h)
@@ -52,6 +54,8 @@ def test(folder):
     image = node.image
     image.alpha_mode = 'CHANNEL_PACKED'
     image.ts_pass = 'CUSTOM'
+    image['gain'] = 2.0
+    image['params'] = {'offsets': [5, 7], 'receiver': obj}
     path = str(folder / 'scripts.blend')
     bpy.ops.wm.save_as_mainfile(filepath=path)
     rejected([image], 'choose a bake script')
@@ -79,7 +83,7 @@ def test(folder):
     assert obj.location.z == 3 and before == Path(path).read_bytes()
     assert node.image != image and node.image.packed_file
     assert node.image.ts_bake_script == script
-    assert np.allclose(node.image.pixels[:4], [3, .25, .75, .5])
+    assert np.allclose(node.image.pixels[:4], [6, .25, .75, .5])
 
     other = mat.node_tree.nodes.new("ShaderNodeTexImage")
     mat.node_tree.links.new(node.inputs[0].links[0].from_socket, other.inputs[0])
@@ -108,6 +112,9 @@ def test(folder):
     assert all(n.image.ts_pass == 'CUSTOM' and n.image.packed_file for n in nodes)
     rejected([n.image for n in nodes], 'explicitly allow', allow=False)
     assert bpy.ops.texture_sets.bake(all_sets=True, allow_scripts=True) == {'FINISHED'}
+    distance = next(n.image for n in nodes if n.image.ts_bake_script.name == 'distance.py')
+    assert distance['gain'] == 2.0
+    assert np.allclose(distance.pixels[:4], [6, .25, .75, .5])
     print("PASS: script approval, saved Text references, native and custom maps, rollback and replay")
 
 
