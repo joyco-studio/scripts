@@ -1,3 +1,14 @@
+"""Texture Sets for Blender and Python agents.
+
+Read agent_guide() for the installed workflow. Inspect list(bindings()) for included slots, source and set materials, images
+and UV layers. Use Blender directly or temporarily bind a shared image with
+
+    with texture_sets.prepare(image, destination=working_image) as target:
+        bpy.ops.object.bake(type='NORMAL', uv_layer=target.uv_layer)
+
+Run synchronously. See help(prepare) for selection and contribution options.
+Sidebar presets are optional. Only the caller decides when to pack or save.
+"""
 import json
 from pathlib import Path
 import shutil
@@ -7,8 +18,34 @@ import tempfile
 from zipfile import ZipFile
 
 import bpy
+from . import bake
+from .targets import bindings, prepare
 from bpy.props import BoolProperty, PointerProperty, StringProperty
 from bpy_extras.io_utils import ExportHelper
+
+
+def agent_guide():
+    """Return the bundled guide for agents working in Blender Python or MCP."""
+    return Path(__file__).with_name("AGENT_GUIDE.md").read_text(encoding="utf-8")
+
+
+def run_copy(source, script, output, *args):
+    # Keep // paths relative to the original directory.
+    with tempfile.NamedTemporaryFile(dir=source.parent, suffix=".blend", delete=False) as tmp:
+        copy = Path(tmp.name)
+    try:
+        shutil.copyfile(source, copy)
+        result = subprocess.run([
+            bpy.app.binary_path, "--background", "--factory-startup", "--disable-autoexec",
+            str(copy), "--python-exit-code", "1", "--python", str(Path(__file__).with_name(script)),
+            "--", bpy.context.scene.name, str(output), *args,
+        ], capture_output=True, text=True, errors="replace")
+        if result.returncode:
+            print(result.stdout, result.stderr)
+            raise ValueError(next((line for line in reversed(result.stderr.splitlines())
+                                   if "Error:" in line and not line.startswith("Error: script failed")), "Blender worker failed. See console"))
+    finally:
+        copy.unlink(missing_ok=True)
 
 
 def export_copy(source, target):
@@ -16,22 +53,7 @@ def export_copy(source, target):
         raise ValueError("Choose a regular .glb output file")
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         output = Path(folder) / "scene.glb"
-        # Keep // paths relative to the original directory.
-        with tempfile.NamedTemporaryFile(dir=source.parent, suffix=".blend", delete=False) as tmp:
-            copy = Path(tmp.name)
-        try:
-            shutil.copyfile(source, copy)
-            result = subprocess.run([
-                bpy.app.binary_path, "--background", "--factory-startup", "--disable-autoexec",
-                str(copy), "--python-exit-code", "1", "--python", str(Path(__file__).with_name("worker.py")),
-                "--", bpy.context.scene.name, str(output),
-            ], capture_output=True, text=True, errors="replace")
-            if result.returncode:
-                print(result.stdout, result.stderr)
-                raise ValueError(result.stderr.strip().splitlines()[-1] if result.stderr.strip()
-                                 else "Export failed. See Blender console")
-        finally:
-            copy.unlink(missing_ok=True)
+        run_copy(source, "worker.py", output)
         with output.open("rb") as stream:
             magic, version, size, length, kind = struct.unpack("<4sIII4s", stream.read(20))
             if (magic, version, size, kind) != (b"glTF", 2, output.stat().st_size, b"JSON"):
@@ -148,6 +170,7 @@ class TS_PT_sets(bpy.types.Panel):
         obj = context.object
         if obj:
             layout.prop(obj, "ts_include")
+            layout.prop(obj, "ts_contribute")
             if obj.type == 'MESH' and obj.material_slots:
                 layout.template_list("MATERIAL_UL_matslots", "", obj, "material_slots", obj, "active_material_index", rows=3)
                 mat = obj.data.materials[obj.active_material_index]
@@ -156,6 +179,7 @@ class TS_PT_sets(bpy.types.Panel):
                     layout.template_ID(mat, "ts_set")
                     if mat.ts_set:
                         layout.prop(mat.ts_set, "diffuse_color", text="GLB color")
+                        bake.draw(layout, mat.ts_set)
                         uv = layout.column(align=True)
                         uv.prop(mat.ts_set, "ts_u16")
                         hint = uv.column(align=True)
@@ -165,6 +189,7 @@ class TS_PT_sets(bpy.types.Panel):
                         hint.label(text="Export fails outside 0–1." if mat.ts_set.ts_u16
                                    else "Use only for UVs within 0–1.")
                 layout.label(text="Export UVs: Bake0, Bake1 (optional)")
+        layout.operator("texture_sets.bake", text="Run All Bake Presets").all_sets = True
         layout.operator("texture_sets.preview")
         layout.operator("export_scene.texture_sets")
         layout.operator("texture_sets.maps")
@@ -174,10 +199,11 @@ def menu(self, context):
     self.layout.operator("export_scene.texture_sets")
 
 
-classes = (TS_OT_export, TS_OT_maps, TS_OT_preview, TS_PT_sets)
+classes = (bake.TS_OT_bake, TS_OT_export, TS_OT_maps, TS_OT_preview, TS_PT_sets)
 
 
 def register():
+    bake.properties()
     bpy.types.Material.ts_u16 = BoolProperty(
         name="Export 16-bit Bake0 UVs",
         description=(
@@ -200,6 +226,9 @@ def unregister():
     bpy.types.TOPBAR_MT_file_export.remove(menu)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
+    del bpy.types.Object.ts_contribute
+    del bpy.types.Image.ts_pass
+    del bpy.types.Image.ts_exclude
     del bpy.types.Object.ts_include
     del bpy.types.Material.ts_set
     del bpy.types.Material.ts_u16
