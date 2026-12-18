@@ -63,6 +63,15 @@ def used_slots(mesh):
 
 
 def plan(scene, image):
+    # Only the disposable worker may change viewport settings. Match the
+    # render stack before discovering which faces will receive this pass.
+    for obj in scene.objects:
+        if obj.type == 'MESH' and obj.ts_include:
+            for mod in obj.modifiers:
+                if mod.show_viewport != mod.show_render:
+                    mod.show_viewport = mod.show_render
+                if mod.show_render and mod.type in {'SUBSURF', 'MULTIRES'}:
+                    mod.levels = mod.render_levels
     depsgraph = bpy.context.evaluated_depsgraph_get()
     slots = {}
     sets = set()
@@ -80,8 +89,6 @@ def plan(scene, image):
     links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
     if not links or image.ts_pass == 'KEEP':
         raise ValueError("Choose a bake pass on an included texture set")
-    if any(not mat.is_editable for mat, _ in links):
-        raise ValueError("Make the baked materials local before baking")
     layers = set()
     for mat, node in links:
         vector = node.inputs["Vector"]
@@ -113,11 +120,19 @@ def bake_maps(images):
     images = list(dict.fromkeys(images))
     if not images:
         raise ValueError("Select at least one Cycles pass")
+    # Keep every reference to a shared atlas together. Only the worker
+    # determines which objects actually contribute faces to it.
+    sets = {mat.ts_set for obj in bpy.context.scene.objects if obj.type == 'MESH' and obj.ts_include
+            for mat in obj.data.materials if mat and mat.ts_set}
     jobs = {}
     for image in images:
         if image.is_dirty or image.source not in {'FILE', 'GENERATED'} or not all(image.size):
             raise ValueError(f"{image.name}: use a saved or packed, single-image target")
-        links, _, _ = plan(bpy.context.scene, image)
+        links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
+        if not links or image.ts_pass == 'KEEP':
+            raise ValueError("Choose a bake pass on an included texture set")
+        if any(not mat.is_editable for mat, _ in links):
+            raise ValueError("Make the baked materials local before baking")
         ext = '.exr' if image.is_float or image.ts_pass in {'LIGHT', 'COMBINED'} else '.png'
         name = Path(bpy.path.basename(image.filepath) or image.name).with_suffix(ext).name
         if name in jobs:

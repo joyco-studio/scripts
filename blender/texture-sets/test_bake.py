@@ -92,9 +92,13 @@ def test(folder):
     for obj, offset in ((desk, 0), (item, .5)):
         for loop in obj.data.uv_layers["Bake1"].uv:
             loop.vector.x = offset + loop.vector.x / 2
+    mask = item.modifiers.new("Viewport only", 'MASK')
+    mask.vertex_group = item.vertex_groups.new(name="Empty").name
+    mask.show_render = False
     # Both meshes must receive light even while the movable prop cannot cast it.
     run(floor)
     pixels = np.array(floor.image.pixels[:]).reshape(64, 64, 4)
+    assert mask.show_viewport and not mask.show_render
     assert top.image == floor.image
     assert np.allclose(pixels[32, [16, 48], :3], clear, atol=.01), pixels[32, [16, 48]]
 
@@ -142,6 +146,7 @@ def test(folder):
     panel.data.materials[0] = bpy.data.materials["Pickable"]
     solidify = panel.modifiers.new("Thickness", 'SOLIDIFY')
     solidify.material_offset = 1
+    solidify.show_viewport = False
     underside.image.ts_pass = 'BASE_COLOR'
     bpy.ops.wm.save_as_mainfile(filepath=str(path))
     result, = texture_sets.bake.bake_maps([underside.image])
