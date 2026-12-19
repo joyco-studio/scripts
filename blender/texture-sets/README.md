@@ -26,7 +26,7 @@ Pull never overwrites an existing file. After editing the playground, pack new a
 
 ## Trace a material
 
-Hover the **?** beside either list for a definition, or click it for a popup. Selecting a mesh or switching material slots highlights its color code and first linked bake set, even during baked preview. Checkmarks identify all linked sets. Unassigned materials clear both highlights. You can browse manually until the active selection or its assignment changes. Click a code or set to inspect it without changing the assignment. Under a selected set, expand **Blender Materials** to see the reverse lookup grouped by color code. This inventory includes unused source slots. For a custom bake, the displayed script determines the actual pixel inputs.
+Hover the **?** beside either list for a definition, or click it for a popup. Selecting a mesh or switching material slots highlights its color code and first linked bake set, even during baked preview. Checkmarks identify all linked sets. Unassigned materials clear both highlights. Each Blender window keeps its own highlights. You can browse manually until that window’s active selection or its assignment changes. Click a code or set to inspect it without changing the assignment. Under a selected set, expand **Blender Materials** to see the reverse lookup grouped by color code. This inventory includes unused source slots. For a custom bake, the displayed script determines the actual pixel inputs.
 
 `Bake0` and `Bake1` are reserved export layers for `TEXCOORD_0` and `TEXCOORD_1`. Keep descriptive names on all other UV layers. Sets sharing a layout can use the same channel.
 

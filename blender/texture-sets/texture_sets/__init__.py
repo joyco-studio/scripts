@@ -167,6 +167,9 @@ class TS_PT_sets(bpy.types.Panel):
 
     def draw(self, context):
         layout = self.layout
+        ui.follow_selection(context)
+        if ui.browser(context) is None:
+            return  # The deferred sync creates the window state and redraws.
         active = preview_active(context.scene)
         ui.draw_slots(layout, context, active)
         ui.draw_sets(layout, context, active)
@@ -203,8 +206,9 @@ def register():
         ),
     )
     bpy.types.Material.ts_set = PointerProperty(type=bpy.types.Material, name="Color code", poll=ui.is_slot)
-    bpy.types.WindowManager.ts_set_index = bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})
-    bpy.types.WindowManager.ts_slot_index = bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})
+    bpy.utils.register_class(ui.TS_PG_browser)
+    bpy.types.WindowManager.ts_browsers = bpy.props.CollectionProperty(
+        type=ui.TS_PG_browser, options={'SKIP_SAVE'})
     manage.migrate_legacy(None)
     bpy.app.handlers.load_post.append(manage.migrate_legacy)
     bpy.app.handlers.load_post.append(ui.reset_selection)
@@ -224,8 +228,8 @@ def unregister():
     gltf.register_ui(False)
     del bpy.types.WindowManager.ts_uv_precision
     bpy.app.handlers.load_post.remove(manage.migrate_legacy)
-    del bpy.types.WindowManager.ts_slot_index
-    del bpy.types.WindowManager.ts_set_index
+    del bpy.types.WindowManager.ts_browsers
+    bpy.utils.unregister_class(ui.TS_PG_browser)
     for obj in bpy.data.objects:
         restore_preview(obj)
     bpy.types.TOPBAR_MT_file_export.remove(menu)

@@ -2,6 +2,7 @@
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 
 import bpy
 
@@ -68,9 +69,22 @@ def test_selection():
     bpy.ops.texture_sets.inspect(material=other.name)
     bpy.ops.texture_sets.inspect(material=second.name)
     assert redraw() == (other, second)  # Manual browsing survives a redraw.
+    # Background Blender has a single window. Exercise the second window's
+    # RNA storage with a distinct pointer and the same real WindowManager.
+    another = SimpleNamespace(window_manager=context.window_manager,
+                              window=SimpleNamespace(as_pointer=lambda: 42))
+    state = ts.ui.browser(another, create=True)
+    state.slot_index = bpy.data.materials.find(code.name)
+    state.set_index = bpy.data.materials.find(first.name)
+    ts.create_slot("a-first")
+    ts.create_set("a-first")
+    assert redraw() == (other, second)
+    assert ts.ui.selected_slot(another) == code
+    assert ts.ui.selected_set(another) == first
     obj.data.materials.append(bpy.data.materials.new("Plain"))
     obj.active_material_index = 1
     assert redraw() == (None, None)
+    assert ts.ui.browser(another) is None  # Closed windows are pruned.
     obj.data.materials[1].ts_set = other
     assert redraw() == (other, None)
     bpy.ops.texture_sets.preview()

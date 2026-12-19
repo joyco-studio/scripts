@@ -26,6 +26,40 @@ def _selection(context):
     return key, code, sets
 
 
+def _index_property(field):
+    # Material creation and renaming can reorder the list in every window.
+    # Store identities, translating to indices only for Blender's template_list.
+    def get_index(state):
+        uid = state.get(field)
+        if uid is None:
+            return -1
+        return next((i for i, mat in enumerate(bpy.data.materials) if mat.session_uid == uid), -1)
+
+    def set_index(state, index):
+        if 0 <= index < len(bpy.data.materials):
+            state[field] = bpy.data.materials[index].session_uid
+        elif field in state:
+            del state[field]
+
+    return bpy.props.IntProperty(get=get_index, set=set_index, options={'SKIP_SAVE'})
+
+
+class TS_PG_browser(bpy.types.PropertyGroup):
+    slot_index: _index_property("slot_uid")
+    set_index: _index_property("set_uid")
+
+
+def browser(context, *, create=False):
+    # Window itself cannot own RNA properties. Use one transient entry per window.
+    browsers = context.window_manager.ts_browsers
+    key = str(context.window.as_pointer())
+    state = browsers.get(key)
+    if state is None and create:
+        state = browsers.add()
+        state.name = key
+    return state
+
+
 # Only queue updates on selection changes. Writing RNA during Panel.draw is
 # forbidden, and always following on redraw would prevent manual browsing.
 _selection_keys = {}
@@ -35,7 +69,7 @@ _pending = set()
 def follow_selection(context):
     window = context.window.as_pointer()
     key, _, _ = _selection(context)
-    if _selection_keys.get(window) == key:
+    if _selection_keys.get(window) == key and browser(context) is not None:
         return
     _selection_keys[window] = key
     _pending.add(window)
@@ -45,14 +79,22 @@ def follow_selection(context):
 
 def _sync_pending():
     wm = bpy.context.window_manager
+    live = {window.as_pointer() for window in wm.windows}
+    for closed in _selection_keys.keys() - live:
+        del _selection_keys[closed]
+    live_keys = {str(ptr) for ptr in live}
+    for i in reversed(range(len(wm.ts_browsers))):
+        if wm.ts_browsers[i].name not in live_keys:
+            wm.ts_browsers.remove(i)
     for window in wm.windows:
         if window.as_pointer() not in _pending:
             continue
         with bpy.context.temp_override(window=window):
             key, code, groups = _selection(bpy.context)
             _selection_keys[window.as_pointer()] = key
-            wm.ts_slot_index = bpy.data.materials.find(code.name) if code else -1
-            wm.ts_set_index = bpy.data.materials.find(groups[0].name) if groups else -1
+            state = browser(bpy.context, create=True)
+            state.slot_index = bpy.data.materials.find(code.name) if code else -1
+            state.set_index = bpy.data.materials.find(groups[0].name) if groups else -1
         for area in window.screen.areas:
             if area.type == 'VIEW_3D':
                 area.tag_redraw()
@@ -65,6 +107,9 @@ def reset_selection(_):
         bpy.app.timers.unregister(_sync_pending)
     _pending.clear()
     _selection_keys.clear()
+    wm = getattr(bpy.context, "window_manager", None)
+    if wm is not None:
+        wm.ts_browsers.clear()
 
 
 HELP = {
@@ -131,9 +176,9 @@ class TS_OT_inspect(bpy.types.Operator):
         if index < 0:
             return {'CANCELLED'}
         if self.material.startswith("TS."):
-            context.window_manager.ts_slot_index = index
+            browser(context, create=True).slot_index = index
         elif self.material.startswith("TX."):
-            context.window_manager.ts_set_index = index
+            browser(context, create=True).set_index = index
         else:
             return {'CANCELLED'}
         return {'FINISHED'}
@@ -200,7 +245,7 @@ class TS_OT_new_set(bpy.types.Operator):
         except ValueError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
-        context.window_manager.ts_set_index = bpy.data.materials.find(mat.name)
+        browser(context, create=True).set_index = bpy.data.materials.find(mat.name)
         return {'FINISHED'}
 
 
@@ -217,14 +262,11 @@ class TS_OT_new_slot(bpy.types.Operator):
 
     def execute(self, context):
         try:
-            group = selected_set(context)
             mat = manage.create_slot(self.name, self.color)
         except ValueError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
-        if group:
-            context.window_manager.ts_set_index = bpy.data.materials.find(group.name)
-        context.window_manager.ts_slot_index = bpy.data.materials.find(mat.name)
+        browser(context, create=True).slot_index = bpy.data.materials.find(mat.name)
         return {'FINISHED'}
 
 
@@ -250,8 +292,6 @@ class TS_OT_rename(bpy.types.Operator):
         except ValueError as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
-        key = "ts_slot_index" if self.is_slot else "ts_set_index"
-        setattr(context.window_manager, key, bpy.data.materials.find(mat.name))
         return {'FINISHED'}
 
 
@@ -345,18 +385,19 @@ def _selected(index, prefix):
 
 
 def selected_set(context):
-    return _selected(context.window_manager.ts_set_index, "TX.")
+    state = browser(context)
+    return _selected(state.set_index, "TX.") if state is not None else None
 
 
 def selected_slot(context):
-    return _selected(context.window_manager.ts_slot_index, "TS.")
+    state = browser(context)
+    return _selected(state.slot_index, "TS.") if state is not None else None
 
 
 def draw_slots(layout, context, active):
-    follow_selection(context)
     section(layout, f"Color Codes ({len(manage.list_slots())})", 'CODES', "texture_sets.new_slot")
     layout.template_list("TS_UL_slots", "", context.blend_data, "materials",
-                         context.window_manager, "ts_slot_index", rows=4)
+                         browser(context), "slot_index", rows=4)
     slot = selected_slot(context)
     if slot:
         box = layout.box()
@@ -412,7 +453,7 @@ def draw_slots(layout, context, active):
 def draw_sets(layout, context, active):
     section(layout, f"Texture Sets ({len(manage.list_sets())})", 'SETS', "texture_sets.new_set")
     layout.template_list("TS_UL_sets", "", context.blend_data, "materials",
-                         context.window_manager, "ts_set_index", rows=3)
+                         browser(context), "set_index", rows=3)
     group = selected_set(context)
     if not group:
         return
