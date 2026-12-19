@@ -10,12 +10,12 @@ from bpy.props import BoolProperty, EnumProperty, PointerProperty, StringPropert
 
 if __package__:
     from . import custom
-    from .targets import bind, has_set, nodes, plan
+    from .targets import bind, direct_nodes, graph_owners, has_set, nodes, plan
 else:
     # Blender executes the background worker as a standalone script.
     sys.path.insert(0, str(Path(__file__).parent))
     import custom
-    from targets import bind, has_set, nodes, plan, register_links
+    from targets import bind, direct_nodes, graph_owners, has_set, nodes, plan, register_links
 
 
 def properties():
@@ -94,7 +94,7 @@ def bake_maps(images, *, allow_scripts=False):
         raise ValueError("No active bake presets. Choose a pass or Custom script under Bake presets")
     # Keep every reference to a shared atlas together. Only the worker
     # determines which objects actually contribute faces to it.
-    sets = materials(bpy.context.scene)
+    graphs = {owner for slot in materials(bpy.context.scene) for owner in graph_owners(slot)}
     jobs = {}
     filenames = set()
     approvals = {}
@@ -105,11 +105,12 @@ def bake_maps(images, *, allow_scripts=False):
             approvals[image] = custom.script_digest(image)
         if image.is_dirty or image.source not in {'FILE', 'GENERATED'} or not all(image.size):
             raise ValueError(f"{image.name}: use a saved or packed, single-image target")
-        links = [(mat, node) for mat in sets for node in nodes(mat) if node.image == image]
+        links = [(mat, node) for mat in graphs for node in direct_nodes(mat) if node.image == image]
         if not links or image.ts_pass == 'KEEP':
             raise ValueError("Choose a preset on an assigned texture set")
-        if any(not mat.is_editable for mat, _ in links):
-            raise ValueError("Make the baked materials local before baking")
+        for owner, node in links:
+            if not owner.is_editable or not node.id_data.is_editable:
+                raise ValueError(f"Make {owner.name} local before baking {image.name}")
         ext = '.exr' if image.is_float or image.ts_pass in {'LIGHT', 'COMBINED'} else '.png'
         name = Path(bpy.path.basename(image.filepath) or image.name).with_suffix(ext).name
         if name in filenames:
@@ -162,7 +163,7 @@ def bake_maps(images, *, allow_scripts=False):
                 result.ts_exclude = image.ts_exclude
         # Refresh references even for recipes outside this batch. Keep the
         # original images intact in case they are still used elsewhere.
-        owners = {staged.get(node.image, node.image) for mat in sets for node in nodes(mat)}
+        owners = {staged.get(node.image, node.image) for mat in graphs for node in direct_nodes(mat)}
         for owner in owners:
             if not owner.is_editable or 'ts_atlas' not in owner:
                 continue

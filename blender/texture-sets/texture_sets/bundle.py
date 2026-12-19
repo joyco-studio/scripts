@@ -79,8 +79,9 @@ def map_entries(material):
     """Resolve a texture group or a legacy material with inline map names."""
     explicit = material.name.startswith("TX.")
     base = material.name[3:]
-    entries = [(n, targets.uv_name(n)) for n in targets.direct_nodes(material) if not n.ts_exclude_map]
-    split = len({uv for _, uv in entries}) > 1
+    entries = [(n, targets.uv_name(n)) for n in targets.direct_nodes(material)]
+    # Keep implicit Bake1 names stable when toggling an exclusion.
+    split = len({uv for _, uv in entries if uv in manifest.UVS}) > 1
     for node, uv in entries:
         if explicit:
             name = base
@@ -101,6 +102,8 @@ def collect_maps(materials):
         if not mat.name.startswith(("TX.", "TS.")):
             raise ValueError(f"{mat.name}: invalid texture group")
         for name, node, uv in map_entries(mat):
+            if node.ts_exclude_map:
+                continue
             image = node.image
             if uv not in manifest.UVS:
                 raise ValueError(f"{mat.name}: connect Bake0 or Bake1 directly to {node.name}")

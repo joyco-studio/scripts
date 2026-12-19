@@ -44,6 +44,53 @@ def test_legacy_maps():
     assert not hasattr(node_type, "ts_map_role")
 
 
+def test_excluded_inline():
+    slot = ts.create_slot("inline")
+    slot.use_nodes = True
+    for name, layer in (("finish", "Bake0"), ("shine", "Bake1")):
+        uv = slot.node_tree.nodes.new("ShaderNodeUVMap")
+        uv.uv_map = layer
+        node = slot.node_tree.nodes.new("ShaderNodeTexImage")
+        slot.node_tree.links.new(uv.outputs["UV"], node.inputs["Vector"])
+        node.ts_map_name = "color"
+        node.ts_set_name = name
+        node.image = bpy.data.images.new(name + ".png", 4, 4)
+        if name == "finish":
+            node.image.filepath_raw = "//finish.png"
+            node.image.pixels[0] = 0
+            node.image.pack()
+    node.ts_exclude_map = True
+    bpy.context.object.data.materials[0].ts_set = slot
+    ts.manage.migrate_legacy(None)
+    assert "shine" in ts.list_sets()
+    assert ts.describe_slot("inline")["bake_sets"] == ["finish", "shine"]
+    assert ts.describe("shine")["maps"][0]["excluded"]
+    # Excluded destinations remain inspectable even when they are unpacked.
+    assert "shine" not in ts.bundle.collect_maps([slot])[0]
+
+
+def test_linked_receiver():
+    from unittest.mock import patch
+    with tempfile.TemporaryDirectory() as folder:
+        path = str(Path(folder) / "library.blend")
+        mat = ts.create_set("linked")
+        image = ts.add_map("linked", "color", 8)
+        image.ts_pass = 'BASE_COLOR'
+        image.pack()
+        bpy.data.libraries.write(path, {mat})
+        bpy.data.materials.remove(mat)
+        bpy.data.images.remove(image)
+        with bpy.data.libraries.load(path, link=True) as (_, data):
+            data.materials = ["TX.linked"]
+        ts.create_slot("local")
+        bpy.context.object.data.materials[0].ts_set = bpy.data.materials["TS.local"]
+        ts.add_receivers("linked", ["local"])
+        image = next(ts.targets.nodes(data.materials[0])).image
+        with patch.object(ts, "run_copy") as worker:
+            rejects("Make TX.linked local", ts.bake.bake_maps, [image])
+            worker.assert_not_called()
+
+
 def test():
     a = bpy.context.object
     source = bpy.data.materials.new("Wood")
@@ -127,5 +174,7 @@ if __name__ == "__main__":
     assert bpy.app.background and not bpy.data.is_saved
     ts.register()
     test()
+    test_excluded_inline()
     test_legacy_maps()
+    test_linked_receiver()
     ts.unregister()

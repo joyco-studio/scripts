@@ -34,11 +34,16 @@ def preview_material(slot):
     return groups[0] if groups else slot
 
 
+def graph_owners(material):
+    """Materials whose node trees own the slot's bake destinations."""
+    yield material
+    yield from receivers(material)
+
+
 def nodes(material):
     """Image nodes on a set, or the union received by a slot (including legacy graphs)."""
-    yield from direct_nodes(material)
-    for group in receivers(material):
-        yield from direct_nodes(group)
+    for owner in graph_owners(material):
+        yield from direct_nodes(owner)
 
 
 def direct_nodes(material):
