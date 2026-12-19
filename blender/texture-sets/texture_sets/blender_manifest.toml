@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "texture_sets"
-version = "0.5.0"
+version = "0.6.0"
 name = "JOYCO • Color Codes & Texture Sets"
 tagline = "Export color-coded GLBs with external texture sets"
 maintainer = "JOYCO"
