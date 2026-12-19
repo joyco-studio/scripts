@@ -14,6 +14,59 @@ def active_source(context):
         return obj.data.materials[obj.active_material_index]
 
 
+def _selection(context):
+    # Baked preview substitutes object slots. Read the original mesh material.
+    obj = context.object
+    source = active_source(context)
+    code = source.ts_set if source else None
+    sets = targets.receivers(code) if code else []
+    key = (obj.session_uid if obj else None, obj.active_material_index if obj else None,
+           obj.select_get() if obj else False, source.session_uid if source else None,
+           code.session_uid if code else None, tuple(group.session_uid for group in sets))
+    return key, code, sets
+
+
+# Only queue updates on selection changes. Writing RNA during Panel.draw is
+# forbidden, and always following on redraw would prevent manual browsing.
+_selection_keys = {}
+_pending = set()
+
+
+def follow_selection(context):
+    window = context.window.as_pointer()
+    key, _, _ = _selection(context)
+    if _selection_keys.get(window) == key:
+        return
+    _selection_keys[window] = key
+    _pending.add(window)
+    if not bpy.app.timers.is_registered(_sync_pending):
+        bpy.app.timers.register(_sync_pending)
+
+
+def _sync_pending():
+    wm = bpy.context.window_manager
+    for window in wm.windows:
+        if window.as_pointer() not in _pending:
+            continue
+        with bpy.context.temp_override(window=window):
+            key, code, groups = _selection(bpy.context)
+            _selection_keys[window.as_pointer()] = key
+            wm.ts_slot_index = bpy.data.materials.find(code.name) if code else -1
+            wm.ts_set_index = bpy.data.materials.find(groups[0].name) if groups else -1
+        for area in window.screen.areas:
+            if area.type == 'VIEW_3D':
+                area.tag_redraw()
+    _pending.clear()
+
+
+@bpy.app.handlers.persistent
+def reset_selection(_):
+    if bpy.app.timers.is_registered(_sync_pending):
+        bpy.app.timers.unregister(_sync_pending)
+    _pending.clear()
+    _selection_keys.clear()
+
+
 HELP = {
     'CODES': ("Color Codes", (
         "A color code gives a Blender material a named slot in the GLB.",
@@ -121,7 +174,10 @@ class TS_UL_sets(MaterialList, bpy.types.UIList):
 
     def draw_item(self, context, layout, data, item, icon, active_data, active_propname, index):
         row = layout.row()
-        row.label(text=item.name[3:], icon='TEXTURE')
+        source = active_source(context)
+        code = source.ts_set if source else None
+        linked = code and item in targets.receivers(code)
+        row.label(text=item.name[3:], icon='CHECKMARK' if linked else 'TEXTURE')
         row.label(text=item.ts_uv)
         count = row.row()
         count.ui_units_x = 2.5
@@ -297,6 +353,7 @@ def selected_slot(context):
 
 
 def draw_slots(layout, context, active):
+    follow_selection(context)
     section(layout, f"Color Codes ({len(manage.list_slots())})", 'CODES', "texture_sets.new_slot")
     layout.template_list("TS_UL_slots", "", context.blend_data, "materials",
                          context.window_manager, "ts_slot_index", rows=4)
@@ -346,6 +403,8 @@ def draw_slots(layout, context, active):
             return
         if source.ts_set:
             row.operator("texture_sets.assign_slot", text="", icon='X').clear = True
+        if not source.ts_set and not slot:
+            box.label(text="Pick a color code above or create one", icon='INFO')
         if slot and slot != source.ts_set and is_slot(source, slot):
             box.operator("texture_sets.assign_slot", text=f"Assign {slot.name[3:]}")
 

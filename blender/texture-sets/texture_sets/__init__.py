@@ -207,6 +207,7 @@ def register():
     bpy.types.WindowManager.ts_slot_index = bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})
     manage.migrate_legacy(None)
     bpy.app.handlers.load_post.append(manage.migrate_legacy)
+    bpy.app.handlers.load_post.append(ui.reset_selection)
     bpy.types.WindowManager.ts_uv_precision = bpy.props.EnumProperty(
         name="Bake0 precision", items=gltf.UV_PRECISION, options={'SKIP_SAVE'})
     gltf.register_ui(True)
@@ -216,6 +217,8 @@ def register():
 
 
 def unregister():
+    bpy.app.handlers.load_post.remove(ui.reset_selection)
+    ui.reset_selection(None)
     if bpy.app.timers.is_registered(ui._refresh_previews):
         bpy.app.timers.unregister(ui._refresh_previews)
     gltf.register_ui(False)

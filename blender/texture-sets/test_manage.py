@@ -44,6 +44,46 @@ def test_legacy_maps():
     assert not hasattr(node_type, "ts_map_role")
 
 
+def test_selection():
+    """Run the deferred sidebar sync explicitly in background Blender."""
+    context = bpy.context
+    obj = context.object
+    source = obj.data.materials[0]
+    code = ts.create_slot("skin")
+    other = ts.create_slot("control")
+    first = ts.create_set("dairy")
+    second = ts.create_set("light", uv="Bake1")
+    ts.add_receivers("dairy", ["skin"])
+    ts.add_receivers("light", ["skin"])
+    source.ts_set = code
+
+    def redraw():
+        ts.ui.follow_selection(context)
+        if bpy.app.timers.is_registered(ts.ui._sync_pending):
+            bpy.app.timers.unregister(ts.ui._sync_pending)
+            ts.ui._sync_pending()
+        return ts.ui.selected_slot(context), ts.ui.selected_set(context)
+
+    assert redraw() == (code, first)
+    bpy.ops.texture_sets.inspect(material=other.name)
+    bpy.ops.texture_sets.inspect(material=second.name)
+    assert redraw() == (other, second)  # Manual browsing survives a redraw.
+    obj.data.materials.append(bpy.data.materials.new("Plain"))
+    obj.active_material_index = 1
+    assert redraw() == (None, None)
+    obj.data.materials[1].ts_set = other
+    assert redraw() == (other, None)
+    bpy.ops.texture_sets.preview()
+    obj.active_material_index = 0
+    assert obj.active_material == first
+    assert redraw() == (code, first)
+    bpy.ops.texture_sets.preview()
+    context.view_layer.objects.active = None
+    assert redraw() == (None, None)
+    context.view_layer.objects.active = obj
+    assert redraw() == (code, first)
+
+
 def test_excluded_inline():
     slot = ts.create_slot("inline")
     slot.use_nodes = True
@@ -185,4 +225,5 @@ if __name__ == "__main__":
     test_excluded_inline()
     test_legacy_maps()
     test_linked_receiver()
+    test_selection()
     ts.unregister()
