@@ -45,7 +45,7 @@ Custom plugins for exporting Blender data to web-friendly formats.
 - **`bezier-exporter`** — Export Bezier curves to JSON for Three.js
 - **`compare-merge`** — Diff two versions of a .blend, preview old/new versions safely and merge picked changes
 - **`texel-coverage`** — Size textures, UVs and culling from the cameras that see them
-- **[JOYCO Color Codes & Texture Sets](./blender/texture-sets/)** — [Download the editable Blender playground](https://joyco-studio.github.io/scripts/playgrounds/Tractor-Beam.blend)
+- **[JOYCO Color Codes & Texture Sets](./blender/texture-sets/)** — [Download the editable Blender playground](https://r2.joyco.studio/blender/texture-sets/Tractor-Beam.blend)
 
 Get updates inside Blender 4.2+ by adding the extensions repository `https://joyco-studio.github.io/scripts/index.json` ([how](./blender/#install-and-get-updates)).
 

@@ -1,13 +1,10 @@
-// Run with Node 20+. The public playground lives alongside the Blender extensions.
-import { execFileSync } from "node:child_process"
-import { createHash } from "node:crypto"
+// Node 20+. Pull and check are public. Push uses a temporary JOYCO MCP upload URL.
 import { readFile, mkdir, writeFile } from "node:fs/promises"
 import { setTimeout as sleep } from "node:timers/promises"
 
 const file = new URL("../../.context/Tractor-Beam.blend", import.meta.url)
-const key = "playgrounds/Tractor-Beam.blend"
-const url = "https://joyco-studio.github.io/scripts/" + key
-const repo = "repos/joyco-studio/scripts"
+const key = "blender/texture-sets/Tractor-Beam.blend"
+const url = "https://r2.joyco.studio/" + key
 
 function blend(bytes) {
   // Blender supports uncompressed, gzip and Zstandard files.
@@ -19,18 +16,33 @@ function blend(bytes) {
 }
 
 async function download() {
-  // Bypass stale edge copies immediately following a Pages deployment.
-  const response = await fetch(url + "?v=" + Date.now(), { signal: AbortSignal.timeout(60000) })
+  const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(60000) })
   if (!response.ok) throw Error("CDN download failed (HTTP " + response.status + ")")
   return blend(Buffer.from(await response.arrayBuffer()))
 }
 
-function api(endpoint, data) {
-  const args = ["api", "--hostname", "github.com", repo + endpoint]
-  if (data) args.push("--method", "PUT", "--input", "-")
-  return JSON.parse(execFileSync("gh", args, {
-    encoding: "utf8", input: data && JSON.stringify(data),
-  }))
+async function upload(bytes) {
+  if (!process.env.JOYCO_UPLOAD_URL) throw Error("Set JOYCO_UPLOAD_URL from JOYCO MCP create_upload")
+  const ticket = new URL(process.env.JOYCO_UPLOAD_URL)
+  const params = ticket.searchParams
+  if (ticket.origin !== "https://workers.joyco.studio" || ticket.pathname !== "/storage/mpu" ||
+      params.get("bucket") !== "cdn" || params.get("key") !== key || !params.get("token")) {
+    throw Error("Expected a JOYCO upload ticket for cdn/" + key)
+  }
+  async function put(body, type) {
+    const response = await fetch(ticket, {
+      method: "PUT", body, redirect: "error", signal: AbortSignal.timeout(120000),
+      headers: { "Content-Type": type },
+    })
+    if (!response.ok) throw Error("CDN upload failed (HTTP " + response.status + ")")
+  }
+  const partSize = 50 * 1024 * 1024
+  for (let offset = 0; offset < bytes.length; offset += partSize) {
+    params.set("part", String(offset / partSize + 1))
+    await put(bytes.subarray(offset, offset + partSize), "application/octet-stream")
+  }
+  params.delete("part")
+  await put(JSON.stringify({ size: bytes.length }), "application/json")
 }
 
 async function main(command) {
@@ -43,19 +55,7 @@ async function main(command) {
   }
   if (command !== "push" && command !== "check") throw Error("Use pull, push or check")
   const bytes = blend(await readFile(file))
-  if (command === "push") {
-    const branch = "gh-pages"
-    const { tree, truncated } = api("/git/trees/" + branch + "?recursive=1")
-    if (truncated) throw Error("Incomplete Pages tree")
-    const sha = tree.find(item => item.path === key)?.sha
-    const local = createHash("sha1").update("blob " + bytes.length + "\0").update(bytes).digest("hex")
-    if (sha !== local) {
-      api("/contents/" + key, {
-        branch, sha, message: "Refresh the JOYCO Blender playground",
-        content: bytes.toString("base64"),
-      })
-    }
-  }
+  if (command === "push") await upload(bytes)
   for (let attempt = 0; ; attempt++) {
     try {
       if (!bytes.equals(await download())) throw Error("Local and CDN playgrounds differ")

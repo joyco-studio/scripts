@@ -12,7 +12,7 @@ A slot can have no images, as with a procedural beam. Named TX groups with expor
 
 ## Playground
 
-[Download Tractor-Beam.blend](https://joyco-studio.github.io/scripts/playgrounds/Tractor-Beam.blend) to try the color codes, texture sets and embedded bake recipes. The editable scene includes the source meshes, animation, packed images and Blender Text blocks. Review embedded Python before enabling a custom bake.
+[Download Tractor-Beam.blend](https://r2.joyco.studio/blender/texture-sets/Tractor-Beam.blend) to try the color codes, texture sets and embedded bake recipes. The editable scene includes the source meshes, animation, packed images and Blender Text blocks. Review embedded Python before enabling a custom bake.
 
 From the repository root, use Node 20+ to manage the working copy.
 
@@ -22,7 +22,7 @@ node blender/texture-sets/playground.mjs check   # compare the saved file with t
 node blender/texture-sets/playground.mjs push    # replace the CDN copy and verify it
 ```
 
-Pull never overwrites an existing file. After editing the playground, pack new assets, save the blend and push it to the same URL. Publish only the shared playground, never another artist file. Publishing uses the GitHub CLI (`gh auth login`) and requires write access to the `gh-pages` branch of `joyco-studio/scripts`. The file lives alongside the add-ons on GitHub Pages. Each upload keeps the preceding version in branch history.
+Pull never overwrites an existing file. After editing the playground, pack new assets, save the blend and push it to the same URL. Publish only the shared playground, never another artist file. For uploads, use JOYCO MCP’s `create_upload` with bucket `cdn`, key `blender/texture-sets/Tractor-Beam.blend` and filename `.context/Tractor-Beam.blend`. Supply the returned `uploadUrl` as `JOYCO_UPLOAD_URL` for the push command, or run the MCP upload script and then `check`. Never commit the temporary URL. Pull and check need no authentication.
 
 ## Trace a material
 
