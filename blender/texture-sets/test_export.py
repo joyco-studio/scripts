@@ -41,6 +41,10 @@ def test_export(folder):
     assert not doc.get("images") and not doc.get("textures")
     assert [m["name"] for m in doc["materials"]] == ["shared"]
     assert doc["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"] == [0.25, 0.5, 1, 1]
+    assert 'KHR_materials_unlit' in doc['extensionsUsed']
+    for entry in doc['materials']:
+        assert entry['extensions']['KHR_materials_unlit'] == {}
+        assert set(entry['pbrMetallicRoughness']) == {'baseColorFactor'}
     primitive, = doc["meshes"][0]["primitives"]
     attrs = primitive["attributes"]
     assert "TEXCOORD_1" in attrs and "TEXCOORD_2" not in attrs

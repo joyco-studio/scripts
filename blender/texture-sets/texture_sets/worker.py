@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 import manifest
-from gltf import normalize_uv
+from gltf import normalize_uv, unlit_material, use_u16
 from targets import has_set, register_links
 
 
@@ -46,23 +46,26 @@ def prepare(mesh):
 
 
 class glTF2ExportUserExtension:
-    """Keep small UV islands intact through downstream Draco compression."""
+    """Replace export placeholders without relying on Blender shader detection."""
+    is_critical = True
 
     def gather_asset_hook(self, asset, *args):
         asset.extras = {**(asset.extras or {}), "joyco": manifest.stamp(digest)}
 
     def gather_mesh_hook(self, mesh, *args):
         for primitive in mesh.primitives:
-            if not primitive.material or primitive.material.name not in precise:
-                continue
-            uv = primitive.attributes['TEXCOORD_0']
-            normalize_uv(uv)
+            if not primitive.material:
+                raise ValueError(f"{mesh.name}: missing color code")
+            primitive.material = codes[primitive.material.name]
+            if primitive.material.name in precise:
+                normalize_uv(primitive.attributes['TEXCOORD_0'])
 
 
+codes = {}
 precise = set()
 
 
-def main(scene_name, output, bundle_source=""):
+def main(scene_name, output, bundle_source="", precision="SLOT"):
     global digest
     register_links()
     digest = manifest.blend_hash(bpy.data.filepath)
@@ -132,20 +135,12 @@ def main(scene_name, output, bundle_source=""):
         sets = bundle.export_maps(targets, Path(output).parent)
         metrics = bundle.measure(objects, scene)
     for mat in targets:
-        # Build a flat PBR material independently of the artist's preview graph.
-        if mat.node_tree is None:
-            mat.use_nodes = True
-        tree = mat.node_tree
-        tree.nodes.clear()
-        shader = tree.nodes.new("ShaderNodeBsdfPrincipled")
-        shader.inputs["Base Color"].default_value = mat.diffuse_color
-        shader.inputs["Roughness"].default_value = mat.roughness
-        shader.inputs["Metallic"].default_value = mat.metallic
-        tree.links.new(shader.outputs[0], tree.nodes.new("ShaderNodeOutputMaterial").inputs[0])
-        name = mat.name.removeprefix("TS.")
-        mat.rename(name, mode='ALWAYS')
-        if mat.ts_u16:
-            precise.add(name)
+        codes[mat.name] = unlit_material(mat)
+        if use_u16(mat, precision):
+            precise.add(codes[mat.name].name)
+        # Avoid exporting any part of an inline legacy preview graph.
+        if mat.node_tree:
+            mat.node_tree.nodes.clear()
     bpy.context.preferences.addons.new().module = __name__
     bpy.ops.export_scene.gltf(
         filepath=output, export_format='GLB', use_selection=True,
@@ -157,6 +152,8 @@ def main(scene_name, output, bundle_source=""):
     doc = manifest.read_glb(Path(output))
     if doc['asset'].get('extras', {}).get('joyco') != manifest.stamp(digest):
         raise ValueError("Failed to stamp GLB source hash")
+    if manifest.glb_slots(doc).keys() != names:
+        raise ValueError("Unexpected GLB color codes")
     if precise:
         for mesh in doc["meshes"]:
             for primitive in mesh["primitives"]:

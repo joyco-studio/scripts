@@ -14,6 +14,84 @@ def active_source(context):
         return obj.data.materials[obj.active_material_index]
 
 
+HELP = {
+    'CODES': ("Color Codes", (
+        "A color code gives a Blender material a named slot in the GLB.",
+        "The swatch helps you spot it. Code uses the name to choose a shader.",
+        "Several Blender materials can share a slot.",
+    )),
+    'SETS': ("Texture Sets", (
+        "A texture set groups external images that share one UV layer.",
+        "Color codes link Blender materials to sets for baking and preview.",
+        "The app chooses which sets each shader reads.",
+    )),
+    'UV': ("Export UVs", (
+        "Bake0 becomes TEXCOORD_0. Bake1 becomes TEXCOORD_1.",
+        "These are export channels. Keep your working UV names.",
+        "Use a second channel only when the layout differs.",
+    )),
+}
+
+
+class TS_OT_help(bpy.types.Operator):
+    bl_idname = "texture_sets.help"
+    bl_label = "About JOYCO"
+    bl_options = {'INTERNAL'}
+    topic: bpy.props.EnumProperty(
+        items=[(key, title, "") for key, (title, _) in HELP.items()], options={'SKIP_SAVE'})
+
+    @classmethod
+    def description(cls, context, properties):
+        info = HELP.get(properties.topic)
+        return "\n".join(info[1]) if info else cls.bl_label
+
+    def execute(self, context):
+        title, lines = HELP[self.topic]
+
+        def draw(menu, context):
+            for line in lines:
+                menu.layout.label(text=line)
+
+        context.window_manager.popup_menu(draw, title=title, icon='QUESTION')
+        return {'FINISHED'}
+
+
+def help_icon(row, topic):
+    row.operator("texture_sets.help", text="", icon='QUESTION', emboss=False).topic = topic
+
+
+def section(layout, title, topic, action):
+    header = layout.row(align=True)
+    header.label(text=title)
+    help_icon(header, topic)
+    header.operator(action, text="New", icon='ADD')
+
+
+class TS_OT_inspect(bpy.types.Operator):
+    bl_idname = "texture_sets.inspect"
+    bl_label = "Show in JOYCO"
+    bl_description = "Highlight this item in its list without changing assignments"
+    material: bpy.props.StringProperty(options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        index = bpy.data.materials.find(self.material)
+        if index < 0:
+            return {'CANCELLED'}
+        if self.material.startswith("TS."):
+            context.window_manager.ts_slot_index = index
+        elif self.material.startswith("TX."):
+            context.window_manager.ts_set_index = index
+        else:
+            return {'CANCELLED'}
+        return {'FINISHED'}
+
+
+def jump(row, material, text, icon):
+    row.alignment = 'LEFT'
+    button = row.operator("texture_sets.inspect", text=text, icon=icon, emboss=False)
+    button.material = material.name
+
+
 class MaterialList:
     def filter_items(self, context, data, propname):
         materials = getattr(data, propname)
@@ -219,9 +297,7 @@ def selected_slot(context):
 
 
 def draw_slots(layout, context, active):
-    header = layout.row(align=True)
-    header.label(text=f"Color Codes ({len(manage.list_slots())})")
-    header.operator("texture_sets.new_slot", text="New", icon='ADD')
+    section(layout, f"Color Codes ({len(manage.list_slots())})", 'CODES', "texture_sets.new_slot")
     layout.template_list("TS_UL_slots", "", context.blend_data, "materials",
                          context.window_manager, "ts_slot_index", rows=4)
     slot = selected_slot(context)
@@ -233,12 +309,6 @@ def draw_slots(layout, context, active):
         count = sum(1 for obj in context.scene.objects if obj.type == 'MESH'
                     and any(m and m.ts_set == slot for m in obj.data.materials))
         row.operator("texture_sets.select_slot", text=f"Select ({count})")
-        header, body = layout.panel("texture_sets.slot_details", default_closed=True)
-        header.label(text="Flat material")
-        if body:
-            body.prop(slot, "metallic")
-            body.prop(slot, "roughness")
-            body.prop(slot, "ts_u16")
         if any(targets.direct_nodes(slot)):
             box.label(text="Legacy inline maps", icon='INFO')
             draw_images(box, slot)
@@ -255,9 +325,22 @@ def draw_slots(layout, context, active):
         if not source:
             box.label(text="Add a source material", icon='INFO')
             return
-        row = box.row(align=True)
-        row.label(text=source.name)
-        row.label(text=source.ts_set.name[3:] if source.ts_set else "Unassigned", icon='FORWARD')
+        links = box.column(align=True)
+        links.label(text=source.name, icon='MATERIAL')
+        row = links.row(align=True)
+        if source.ts_set:
+            jump(row.row(), source.ts_set, "Color code: " + source.ts_set.name[3:], 'COLOR')
+            names = manage.slot_sets(source.ts_set)
+            for name in names:
+                group = bpy.data.materials.get("TX." + name)
+                if group and group in targets.receivers(source.ts_set):
+                    jump(links.row(), group, "Bake set: " + name, 'TEXTURE')
+                else:
+                    links.label(text="Inline set: " + name, icon='TEXTURE')
+            if not names:
+                links.label(text="No bake set linked", icon='INFO')
+        else:
+            row.label(text="No color code assigned", icon='COLOR')
         if active or not source.is_editable or obj.material_slots[obj.active_material_index].link != 'DATA':
             box.label(text="Disable preview to assign" if active else "Use editable data slots", icon='INFO')
             return
@@ -268,21 +351,21 @@ def draw_slots(layout, context, active):
 
 
 def draw_sets(layout, context, active):
-    header = layout.row(align=True)
-    header.label(text=f"Texture Sets ({len(manage.list_sets())})")
-    header.operator("texture_sets.new_set", text="New", icon='ADD')
+    section(layout, f"Texture Sets ({len(manage.list_sets())})", 'SETS', "texture_sets.new_set")
     layout.template_list("TS_UL_sets", "", context.blend_data, "materials",
                          context.window_manager, "ts_set_index", rows=3)
     group = selected_set(context)
     if not group:
         return
     box = layout.box()
-    codes = [m.name[3:] for m in bpy.data.materials if m.name.startswith("TS.") and group in targets.receivers(m)]
+    sources = manage.sources_by_slot(group.name[3:], context.scene)
     title = box.row(align=True)
     title.label(text=group.name[3:], icon='TEXTURE')
     title.operator("texture_sets.rename", text="", icon='GREASEPENCIL').is_slot = False
     title.operator("texture_sets.add_map", icon='ADD')
-    box.label(text="Bake receivers: " + (", ".join(codes) or "None"))
+    channel = box.row(align=True)
+    channel.label(text=group.ts_uv + "  →  TEXCOORD_" + group.ts_uv[-1], icon='UV')
+    help_icon(channel, 'UV')
     slot = selected_slot(context)
     if slot and not active:
         linked = group in targets.receivers(slot)
@@ -290,7 +373,26 @@ def draw_sets(layout, context, active):
         label = "Remove" if linked else "Add"
         row.operator("texture_sets.receiver", text=f"{label} {slot.name[3:]}",
                      icon='REMOVE' if linked else 'ADD').remove = linked
+    scripts = {node.image.ts_bake_script.name for node in targets.direct_nodes(group)
+               if node.image.ts_pass == 'CUSTOM' and node.image.ts_bake_script}
+    for script in sorted(scripts):
+        box.label(text=script, icon='TEXT')
     draw_images(box, group)
+    count = sum(len(names) for names in sources.values())
+    header, body = layout.panel("texture_sets.blender_materials", default_closed=False)
+    header.label(text=f"Blender Materials ({count})", icon='MATERIAL')
+    if body:
+        if not sources:
+            body.label(text="No bake receivers", icon='INFO')
+        for code, names in sources.items():
+            col = body.column(align=True)
+            jump(col.row(), bpy.data.materials["TS." + code], "Color code: " + code, 'COLOR')
+            for name in names:
+                line = col.row(align=True)
+                line.separator(factor=1.5)
+                line.label(text=name, icon='MATERIAL')
+            if not names:
+                col.label(text="No sources in this scene", icon='INFO')
     bundle.draw(layout, group)
     bake.draw(layout, group)
 
@@ -347,7 +449,11 @@ class TS_OT_open_image(bpy.types.Operator):
     @classmethod
     def description(cls, context, properties):
         image = cls.find_image(properties.image_id)
-        return f"Open {image.name} in the Image Editor" if image else cls.bl_label
+        if not image:
+            return cls.bl_label
+        script = image.ts_bake_script if image.ts_pass == 'CUSTOM' else None
+        origin = script.name if script else image.bl_rna.properties["ts_pass"].enum_items[image.ts_pass].name
+        return f"Open {image.name} in the Image Editor\nBake preset: {origin}"
 
     @staticmethod
     def find_image(image_id):

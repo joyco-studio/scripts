@@ -1,6 +1,6 @@
 # JOYCO Color Codes & Texture Sets
 
-Work with two independent namespaces. A **color code** is a GLB slot identifier (`TS.brass` → `brass`). Its color helps artists inspect geometry. A **texture set** (`TX.props` → `props`) describes external files and one UV channel. Bake receivers only affect Blender. The application binds slots to runtime materials and those materials choose sets. Never infer this relationship from matching names or colors.
+Work with two independent namespaces. A **color code** is a GLB slot identifier (`TS.brass` → `brass`). Each color code exports with `KHR_materials_unlit` (Three.js `MeshBasicMaterial`). Its swatch helps artists inspect geometry. A **texture set** (`TX.props` → `props`) describes external files and one UV channel. Bake receivers only affect Blender. The application binds slots to runtime materials and those materials choose sets. Never infer this relationship from matching names or colors.
 
 ## Inspect before editing
 
@@ -10,10 +10,12 @@ ts = sys.modules[bpy.types.TS_PT_sets.__module__]
 for name in ts.list_slots():
     print(ts.describe_slot(name))  # color, original materials, objects and bake links
 for name in ts.list_sets():
-    print(ts.describe(name))       # UV, images, map names and bake receivers
+    print(ts.describe(name))       # sources_by_slot groups Blender materials by color code
 rows = list(ts.bindings())
 print([o.name for o in ts.unassigned()], ts.validate())
 ```
+
+Use `ts.describe_slot(code)["bake_sets"]` for the reverse direction. Inspect each custom script for its pixel inputs. Bake receivers identify destinations.
 
 Each binding uses the original data slot, including during preview. `r.source.ts_set` is the historical RNA name for the **color code** (`r.material`). Inspect `r.node`, `r.image`, `r.uv_layer` and `r.node.id_data` for the actual texture graph. A procedural slot can have no maps. Some older files keep inline nodes with per-node names. Group work by image datablock across all sets. Check `image.get("ts_atlas")`, color space, UVs, resolution, shader wiring and scripts before changes. KEEP skips preset runs only.
 
@@ -104,5 +106,5 @@ Pack or save any edited source images first. The batch captures the current scen
 ## Export
 
 - Save the blend and pack edited maps first. Run `bpy.ops.texture_sets.bundle(filepath="/path/to/studio.zip")` for the complete v1 manifest, GLB, source stamp and external maps. The worker reads the saved file. Inspect the resulting files and validate them.
-- Native `bpy.ops.export_scene.gltf(filepath="/path/to/scene.glb", export_format="GLB")` uses Blender’s export filters. The enabled plugin enforces texture-free GLBs. Use the bundle when geometry metrics are needed.
+- Native `bpy.ops.export_scene.gltf(filepath="/path/to/scene.glb", export_format="GLB")` uses Blender’s export filters. The enabled plugin enforces texture-free GLBs. Native Bake0 precision uses `bpy.context.window_manager.ts_uv_precision` (SLOT, U16 or F32). Bundle export accepts the same identifiers as `precision=`. SLOT preserves each material’s `ts_u16` flag. Use the bundle when geometry metrics are needed.
 - `bpy.ops.texture_sets.maps(filepath="/path/to/maps.zip")` exports a standalone map inventory without GLB metadata. Check `node.ts_map_name` and `node.ts_exclude_map`. Legacy inline graphs may also use `node.ts_set_name`.

@@ -67,6 +67,9 @@ def glb_slots(doc):
     names = []
     for mat in doc.get("materials", []):
         name = check_name(mat.get("name", ""))
+        if ("KHR_materials_unlit" not in doc.get("extensionsUsed", [])
+                or mat.get("extensions", {}).get("KHR_materials_unlit") != {}):
+            raise ValueError(f"{name}: expected an unlit GLB color code")
         if name in slots:
             raise ValueError(f"Duplicate GLB slot {name}")
         names.append(name)

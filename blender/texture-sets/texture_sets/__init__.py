@@ -62,14 +62,14 @@ def export_copy(source, target):
         output.replace(target)
 
 
-def export_bundle(source, target):
+def export_bundle(source, target, precision="SLOT"):
     if target.suffix.lower() != ".zip" or target.is_symlink():
         raise ValueError("Choose a regular .zip output file")
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         root = Path(folder) / "bundle"
         root.mkdir()
         glb = root / (source.stem + ".glb")
-        run_copy(source, "worker.py", glb, source.name)
+        run_copy(source, "worker.py", glb, source.name, precision)
         output = Path(folder) / "bundle.zip"
         with ZipFile(output, 'w') as archive:
             for path in sorted(root.rglob('*')):
@@ -81,6 +81,7 @@ def export_bundle(source, target):
 class TS_OT_bundle(bpy.types.Operator, ExportHelper):
     bl_idname = "texture_sets.bundle"
     bl_label = "Export GLB + Maps + Manifest (.zip)"
+    precision: bpy.props.EnumProperty(name="Bake0 precision", items=gltf.UV_PRECISION)
     filename_ext = ".zip"
     filter_glob: StringProperty(default="*.zip", options={'HIDDEN'})
 
@@ -89,7 +90,7 @@ class TS_OT_bundle(bpy.types.Operator, ExportHelper):
             self.report({'ERROR'}, "Save your artist file before exporting")
             return {'CANCELLED'}
         try:
-            export_bundle(Path(bpy.data.filepath), Path(bpy.path.abspath(self.filepath)))
+            export_bundle(Path(bpy.data.filepath), Path(bpy.path.abspath(self.filepath)), self.precision)
         except (OSError, ValueError, struct.error, RuntimeError) as exc:
             self.report({'ERROR'}, str(exc))
             return {'CANCELLED'}
@@ -179,7 +180,8 @@ def menu(self, context):
     self.layout.operator("texture_sets.bundle")
 
 
-classes = (custom.TS_OT_open_script, bake.TS_OT_bake, ui.TS_UL_slots, ui.TS_UL_sets,
+classes = (ui.TS_OT_help, ui.TS_OT_inspect, custom.TS_OT_open_script, bake.TS_OT_bake,
+           ui.TS_UL_slots, ui.TS_UL_sets,
            ui.TS_OT_open_image, ui.TS_OT_new_set, ui.TS_OT_new_slot, ui.TS_OT_rename,
            ui.TS_OT_add_map, ui.TS_OT_assign_slot, ui.TS_OT_receiver, ui.TS_OT_select_slot,
            TS_OT_bundle, TS_OT_maps, TS_OT_preview, TS_PT_sets)
@@ -205,6 +207,8 @@ def register():
     bpy.types.WindowManager.ts_slot_index = bpy.props.IntProperty(default=-1, options={'SKIP_SAVE'})
     manage.migrate_legacy(None)
     bpy.app.handlers.load_post.append(manage.migrate_legacy)
+    bpy.types.WindowManager.ts_uv_precision = bpy.props.EnumProperty(
+        name="Bake0 precision", items=gltf.UV_PRECISION, options={'SKIP_SAVE'})
     gltf.register_ui(True)
     for cls in classes:
         bpy.utils.register_class(cls)
@@ -215,6 +219,7 @@ def unregister():
     if bpy.app.timers.is_registered(ui._refresh_previews):
         bpy.app.timers.unregister(ui._refresh_previews)
     gltf.register_ui(False)
+    del bpy.types.WindowManager.ts_uv_precision
     bpy.app.handlers.load_post.remove(manage.migrate_legacy)
     del bpy.types.WindowManager.ts_slot_index
     del bpy.types.WindowManager.ts_set_index

@@ -7,11 +7,23 @@ import bpy
 import numpy as np
 
 
+UV_PRECISION = (
+    ('SLOT', "Per color code", "Keep each color code's saved Bake0 precision"),
+    ('U16', "16-bit", "Store normalized Bake0 UVs. All coordinates must be in 0–1"),
+    ('F32', "32-bit", "Keep floating-point Bake0 coordinates, including tiling"),
+)
+
+
+def use_u16(mat, precision):
+    return mat.ts_u16 if precision == 'SLOT' else precision == 'U16'
+
+
 def draw(context, layout):
     if getattr(getattr(context.space_data, "active_operator", None), 'export_format', None) == 'GLB':
         box = layout.box()
         box.label(text="JOYCO • Texture-free GLB", icon='LOCKED')
-        box.label(text="Color codes + Bake UVs")
+        box.label(text="Unlit color codes")
+        box.prop(context.window_manager, "ts_uv_precision", text="Bake0")
 
 
 def register_ui(enable):
@@ -38,16 +50,17 @@ def normalize_uv(uv):
     uv.component_type = 5123
 
 
-def flat_material(mat):
+def unlit_material(mat):
+    """Build the same named, unlit placeholder for native and bundle exports."""
     from io_scene_gltf2.io.com.gltf2_io import Material
-    return Material.from_dict({
+    from io_scene_gltf2.io.com.gltf2_io_extensions import Extension
+
+    material = Material.from_dict({
         "name": mat.name.removeprefix("TS."),
-        "pbrMetallicRoughness": {
-            "baseColorFactor": list(mat.diffuse_color),
-            "metallicFactor": mat.metallic,
-            "roughnessFactor": mat.roughness,
-        },
+        "pbrMetallicRoughness": {"baseColorFactor": list(mat.diffuse_color)},
     })
+    material.extensions = {"KHR_materials_unlit": Extension("KHR_materials_unlit", {}, required=False)}
+    return material
 
 
 class glTF2ExportUserExtension:
@@ -64,6 +77,7 @@ class glTF2ExportUserExtension:
             return
         from . import manifest, targets
         self.enabled = True
+        self.precision = bpy.context.window_manager.ts_uv_precision
         self.managed = any(targets.has_set(o) for o in bpy.context.scene.objects)
         self.destination = Path(bpy.path.abspath(settings["gltf_filepath"]))
         if self.destination.suffix.lower() != ".glb" or self.destination.is_symlink():
@@ -123,7 +137,7 @@ class glTF2ExportUserExtension:
                    for n in targets.nodes(target)) and 'Bake1' not in data.uv_layers:
                 raise ValueError(f"{data.name}: missing Bake1")
             if target not in self.materials:
-                self.materials[target] = flat_material(target)
+                self.materials[target] = unlit_material(target)
             prim.material = self.materials[target]
             attrs = prim.attributes = prim.attributes.copy()
             coords = {key: attrs.pop(key) for key in list(attrs) if key.startswith("TEXCOORD_")}
@@ -133,7 +147,7 @@ class glTF2ExportUserExtension:
                     attrs[f"TEXCOORD_{index}"] = coords[key]
             if "TEXCOORD_0" not in attrs:
                 raise ValueError(f"{data.name}: export Bake0 UVs")
-            if target.ts_u16:
+            if use_u16(target, self.precision):
                 attrs["TEXCOORD_0"] = deepcopy(attrs["TEXCOORD_0"])
                 normalize_uv(attrs["TEXCOORD_0"])
 

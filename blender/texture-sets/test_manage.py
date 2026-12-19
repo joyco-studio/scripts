@@ -111,11 +111,17 @@ def test():
     assert not source.ts_set and not list(ts.bindings())
     ts.assign("props", objects=[a, b])
     assert source.ts_set == mat and {r.object for r in ts.bindings()} == {a, b}
+    assert ts.describe("props")["sources_by_slot"] == {"props": ["Wood"]}
+    assert bpy.ops.texture_sets.inspect(material="TX.props") == {'FINISHED'}
+    assert ts.ui.selected_set(bpy.context) == group
+    assert bpy.ops.texture_sets.inspect(material="TS.props") == {'FINISHED'}
+    assert ts.ui.selected_slot(bpy.context) == mat
     assert ts.describe("props")["objects"] == sorted([a.name, b.name])
     assert not ts.unassigned() and len(ts.validate()) == 2
     for obj in (a, b):
         obj.data.uv_layers.new(name="Bake0")
     assert bpy.ops.texture_sets.preview() == {'FINISHED'}
+    assert ts.describe("props")["sources_by_slot"] == {"props": ["Wood"]}
     rejects("preview", ts.unassign, [a, b])
     assert bpy.ops.texture_sets.preview() == {'FINISHED'}
     ts.create_set("other")
@@ -161,6 +167,8 @@ def test():
     source = a.data.materials[0]
     ts.assign("other", [a, b], replace=True)
     assert source.ts_set.name == "TS.other"
+    assert ts.describe("furniture")["sources_by_slot"] == {"plastic": []}
+    assert ts.describe("other")["sources_by_slot"] == {}
     rejects("shared", ts.unassign, [a])
     ts.unassign(objects=[a, b])
     assert set(ts.unassigned()) == {a, b} and not source.ts_set

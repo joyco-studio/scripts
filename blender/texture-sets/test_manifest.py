@@ -113,7 +113,7 @@ def test(folder):
     lamp.ts_exclude_map = False
     bpy.ops.wm.save_as_mainfile(filepath=str(source))
     digest = sha256(source.read_bytes()).hexdigest()[:12]
-    assert bpy.ops.texture_sets.bundle(filepath=str(target)) == {'FINISHED'}
+    assert bpy.ops.texture_sets.bundle(filepath=str(target), precision='U16') == {'FINISHED'}
     assert sha256(source.read_bytes()).hexdigest()[:12] == digest
     root = folder / 'unpacked'
     with ZipFile(target) as archive:
@@ -130,7 +130,13 @@ def test(folder):
     assert data['sets']['props'] == data['sets']['stone'] == {'uv': 'Bake0', 'maps': {'color': 'maps/atlas.png'}}
     assert data['sets']['light'] == {'uv': 'Bake1', 'maps': {'lightmap': 'maps/light.png'}}
     assert maps_doc['sets'] == data['sets']
+    glb = manifest.read_glb(root / 'studio.glb')
+    for mesh in glb['meshes']:
+        for primitive in mesh['primitives']:
+            assert glb['accessors'][primitive['attributes']['TEXCOORD_0']]['normalized']
     manifest.validate(data, root, ['brass/lampara'], source)
+    glb['materials'][0]['extensions'].pop('KHR_materials_unlit')
+    reject(manifest.glb_slots, glb)
     reject(manifest.validate, data, root, ['brass/piso'])
     wrong = deepcopy(data)
     wrong['source']['blendHash'] = '0' * 12

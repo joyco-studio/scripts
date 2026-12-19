@@ -10,10 +10,16 @@ Install the ZIP with **Preferences → Add-ons → Install from Disk**. The side
 
 A slot can have no images, as with a procedural beam. Named TX groups with exportable maps are file-wide, so a runtime variant can load a set without a Blender receiver. Two slots can receive one atlas. A slot can receive a color set on Bake0 and a light set on Bake1. A runtime variant can switch sets without changing the GLB if the UV layouts match. Colors are visual identifiers. Use names as keys.
 
+## Trace a material
+
+Hover the **?** beside either list for a definition, or click it for a popup. The active mesh shows its original Blender material, color code and linked bake sets. Click a code or set to inspect it without changing the assignment. Under a selected set, expand **Blender Materials** to see the reverse lookup grouped by color code. This inventory includes unused source slots. For a custom bake, the displayed script determines the actual pixel inputs.
+
+`Bake0` and `Bake1` are reserved export layers for `TEXCOORD_0` and `TEXCOORD_1`. Keep descriptive names on all other UV layers. Sets sharing a layout can use the same channel.
+
 ## Author in Blender
 
 1. Under **Color Codes**, create a slot, choose its swatch, then pick a mesh and source material and click **Assign**. A source material shares its assignment across all objects. Copy it first for independent control. **Select** locates affected objects. Code names and set names each follow `^[a-z][a-z0-9-]*$`.
-2. Keep artist UVs. Add **Bake0** and optionally **Bake1**. For UVs in the unit square, enable **Export 16-bit Bake0 UVs** in **Flat material**. This halves Bake0 storage and rejects coordinates outside 0–1.
+2. Keep artist UVs. Add **Bake0** and optionally **Bake1**. Choose **Bake0 precision** in the GLB or bundle exporter. Per color code keeps saved settings. 16-bit halves Bake0 storage and rejects coordinates outside 0–1. Use 32-bit for tiling. These overrides leave source UVs and Bake1 alone.
 3. Under **Texture Sets**, create a group, choose its UV and use **Add Map**. For existing images, wire Image Texture nodes directly to a UV Map node in the `TX.` material and give them names under **Manifest maps**. Reuse image datablocks across groups when they share an atlas. A group uses one UV and a single file per key.
 4. With preview disabled, select a color code and a texture set, then add the code as a bake receiver. Repeat for other codes or sets. **Enable Baked Preview** displays the first linked set’s graph through object slots. Wire that graph for the desired look. Click a thumbnail label to inspect its full image. Turn off preview before changing assignments.
 5. Pack the maps and save your blend. The bundle uses assigned meshes and their rig and parent dependencies. Source edits stay in Blender.
@@ -22,7 +28,7 @@ Older combined materials with one unambiguous set migrate on load. The texture g
 
 ## Export
 
-- **File → Export → glTF 2.0 → GLB** uses Blender’s object filters, modifier, camera, compression and animation options. While this add-on is enabled, all native GLB exports use flat materials and suppress images, including in unrelated scenes. A JOYCO scene with color codes requires a saved source, assigned faces and Bake0. Only Bake0 and Bake1 UVs travel. The exporter validates a staged GLB before replacing the destination. The separate `.gltf` format is unchanged.
+- **File → Export → glTF 2.0 → GLB** uses Blender’s object filters, modifier, camera, compression and animation options. While this add-on is enabled, all native GLB exports use flat materials and suppress images, including in unrelated scenes. Each JOYCO slot uses `KHR_materials_unlit` so Three.js loads it as a `MeshBasicMaterial`. The slot carries its name and swatch color. Supply metallic and roughness in the application shader. A JOYCO scene with color codes requires a saved source, assigned faces and Bake0. Only Bake0 and Bake1 UVs travel. The exporter validates a staged GLB before replacing the destination. The separate `.gltf` format is unchanged.
 - **Export Maps + Manifest** always includes `maps/` and `manifest.json`. This standalone `joyco.texture-maps` inventory reflects live source assignments, including unused slots. It has no GLB provenance or geometry metrics. Excluded maps are omitted.
 - **File → Export → Export GLB + Maps + Manifest** produces the complete `joyco.texture-sets` v1 bundle. Its isolated worker uses the saved blend, applies modifiers and validates before publishing. The ZIP contains a texture-free GLB, packed files under `maps/` and one `manifest.json`. The GLB and manifest share the first 12 hex digits of the saved blend’s SHA-256. Re-export them together after UV edits.
 

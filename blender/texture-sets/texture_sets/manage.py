@@ -113,33 +113,49 @@ def remove_receivers(name, slots):
     _receivers(name, slots, True)
 
 
+def slot_sets(slot):
+    """Names used for authoring, including older inline maps."""
+    return sorted({m.name[3:] for m in targets.receivers(slot)} |
+                  {key for key, _, _ in bundle.map_entries(slot)})
+
+
+def sources_by_slot(name, scene=None):
+    """Original Blender materials grouped by receiving color code, even in preview."""
+    scene = scene if scene is not None else bpy.context.scene
+    codes = {m: set() for m in bpy.data.materials
+             if m.name.startswith("TS.") and name in slot_sets(m)}
+    for obj in scene.objects:
+        if obj.type == 'MESH':
+            for source in obj.data.materials:
+                if source and source.ts_set in codes:
+                    codes[source.ts_set].add(source.name)
+    return {slot.name[3:]: sorted(names) for slot, names in codes.items()}
+
+
 def describe_slot(name):
     mat = _find("TS.", name)
     rows = [r for r in targets.bindings() if r.material == mat]
     return dict(name=name, color=list(mat.diffuse_color),
                 objects=sorted({r.object.name for r in rows}),
                 sources=sorted({r.source.name for r in rows}),
-                bake_sets=sorted({m.name[3:] for m in targets.receivers(mat)} |
-                                 {key for key, _, _ in bundle.map_entries(mat)}))
+                bake_sets=slot_sets(mat))
 
 
 def describe(name):
     """Inspect texture data independently of runtime material selection."""
     mat = bpy.data.materials.get("TX." + manifest.check_name(name))
-    codes = []
+    grouped = sources_by_slot(name)
     images = list(targets.direct_nodes(mat)) if mat else []
     for slot in bpy.data.materials:
         if not slot.name.startswith("TS."):
             continue
         inline = [n for k, n, _ in bundle.map_entries(slot) if k == name]
-        if inline or mat in targets.receivers(slot):
-            codes.append(slot)
-            images.extend(inline)
+        images.extend(inline)
     if not mat and not images:
         raise ValueError(f"Unknown texture set {name}")
     uv = mat.ts_uv if mat else targets.uv_name(images[0])
-    rows = [r for r in targets.bindings() if r.material in codes]
-    return dict(name=name, uv=uv, receivers=sorted(m.name[3:] for m in codes),
+    rows = [r for r in targets.bindings() if r.material and r.material.name[3:] in grouped]
+    return dict(name=name, uv=uv, receivers=sorted(grouped), sources_by_slot=grouped,
                 objects=sorted({r.object.name for r in rows}),
                 sources=sorted({r.source.name for r in rows}),
                 maps=[dict(image=n.image.name, uv=targets.uv_name(n), name=n.ts_map_name,
@@ -320,7 +336,7 @@ def migrate_legacy(_):
         old.use_fake_user = True
         code = create_slot(slot)
         code.diffuse_color = old.diffuse_color
-        code.metallic, code.roughness, code.ts_u16 = old.metallic, old.roughness, old.ts_u16
+        code.ts_u16 = old.ts_u16
         code.ts_receivers.add().group = old
         for source in sources:
             source.ts_set = code
