@@ -10,6 +10,20 @@ Install the ZIP with **Preferences → Add-ons → Install from Disk**. The side
 
 A slot can have no images, as with a procedural beam. Named TX groups with exportable maps are file-wide, so a runtime variant can load a set without a Blender receiver. Two slots can receive one atlas. A slot can receive a color set on Bake0 and a light set on Bake1. A runtime variant can switch sets without changing the GLB if the UV layouts match. Colors are visual identifiers. Use names as keys.
 
+## Playground
+
+[Download Tractor-Beam.blend](https://joyco-studio.github.io/scripts/playgrounds/Tractor-Beam.blend) to try the color codes, texture sets and embedded bake recipes. The editable scene includes the source meshes, animation, packed images and Blender Text blocks. Review embedded Python before enabling a custom bake.
+
+From the repository root, use Node 20+ to manage the working copy.
+
+```sh
+node blender/texture-sets/playground.mjs pull    # restore a missing .context/Tractor-Beam.blend
+node blender/texture-sets/playground.mjs check   # compare the saved file with the public download
+node blender/texture-sets/playground.mjs push    # replace the CDN copy and verify it
+```
+
+Pull never overwrites an existing file. After editing the playground, pack new assets, save the blend and push it to the same URL. Publish only the shared playground, never another artist file. Publishing uses the GitHub CLI (`gh auth login`) and requires write access to the `gh-pages` branch of `joyco-studio/scripts`. The file lives alongside the add-ons on GitHub Pages. Each upload keeps the preceding version in branch history.
+
 ## Trace a material
 
 Hover the **?** beside either list for a definition, or click it for a popup. The active mesh shows its original Blender material, color code and linked bake sets. Click a code or set to inspect it without changing the assignment. Under a selected set, expand **Blender Materials** to see the reverse lookup grouped by color code. This inventory includes unused source slots. For a custom bake, the displayed script determines the actual pixel inputs.
