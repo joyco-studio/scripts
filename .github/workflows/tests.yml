@@ -28,6 +28,7 @@ jobs:
 
       - name: Run tests
         run: pnpm test:cli
+      - run: node blender/texture-sets/test_runtime.mjs
 
       - name: Check Blender add-on versions
         run: pnpm blender:check
@@ -39,9 +40,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-blender
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
+      - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_gltf.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_manifest.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_native.py
+      - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_manage.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_custom.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_transfer.py
       - run: blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_atlas.py

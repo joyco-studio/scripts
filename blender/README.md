@@ -9,7 +9,7 @@ Custom Blender plugins for exporting data to web-friendly formats and managing t
 | [bezier-exporter](./bezier-exporter/) | Export Bezier curves to JSON for Three.js |
 | [compare-merge](./compare-merge/) | Diff two versions of a .blend, preview either version of every change and merge the ones you pick |
 | [texel-coverage](./texel-coverage/) | Size textures, lay out UVs and cull geometry from the cameras that see them; optimizes glTF exports |
-| [texture-sets](./texture-sets/) | Preview baked materials and export a texture-free GLB from the artist scene |
+| [JOYCO Color Codes & Texture Sets](./texture-sets/) | Export flat GLB slots and external texture sets with a validated manifest |
 
 ## Install and get updates
 

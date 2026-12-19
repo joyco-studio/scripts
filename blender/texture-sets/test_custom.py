@@ -57,11 +57,14 @@ def test(folder):
     image['gain'] = 2.0
     image['params'] = {'offsets': [5, 7], 'receiver': obj}
     path = str(folder / 'scripts.blend')
-    bpy.ops.wm.save_as_mainfile(filepath=path)
     rejected([image], 'choose a bake script')
     script = bpy.data.texts.new("distance.py")
     script.write(DISTANCE)
     image.ts_bake_script = script
+    assert not bpy.data.is_saved
+    assert bpy.ops.texture_sets.bake(all_sets=True, allow_scripts=True) == {'FINISHED'}
+    assert not bpy.data.is_saved and not bpy.data.filepath
+    image = node.image
     area = next(a for a in bpy.context.screen.areas if a.type == 'VIEW_3D')
     with bpy.context.temp_override(area=area):
         assert bpy.ops.texture_sets.open_script(image_name=image.name) == {'FINISHED'}
@@ -75,8 +78,17 @@ def test(folder):
         assert 'explicitly allow' in str(exc)
     else:
         raise AssertionError("Script ran without approval")
-    script.write("\n# modified after save")
-    rejected([image], 'not approved or changed')
+    approved = texture_sets.custom.script_digest(image)
+    script.clear()
+    script.write(DISTANCE.replace("0.25", "0.5"))
+    before = Path(path).read_bytes()
+    assert approved != texture_sets.custom.script_digest(image)
+    assert bpy.ops.texture_sets.bake(all_sets=True, allow_scripts=True) == {'FINISHED'}
+    assert np.allclose(node.image.pixels[:4], [6, .5, .75, .5])
+    assert bpy.data.filepath == path and before == Path(path).read_bytes()
+    image = node.image
+    script.clear()
+    script.write(DISTANCE)
     bpy.ops.wm.save_as_mainfile(filepath=path)
     before = Path(path).read_bytes()
     assert bpy.ops.texture_sets.bake(image_name=image.name, allow_scripts=True) == {'FINISHED'}

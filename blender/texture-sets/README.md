@@ -1,28 +1,52 @@
-# Texture Sets
+# JOYCO Color Codes & Texture Sets
 
-Install the ZIP with **Preferences → Add-ons → Install from Disk**. Open the **Texture Sets** tab in the 3D View sidebar.
+Install the ZIP with **Preferences → Add-ons → Install from Disk**. The sidebar tab is **JOYCO**. The extension ID stays `texture_sets`.
 
-1. Check **Include in GLB** on every exported object, including cameras, armatures and empty pose markers. Alt-click the checkbox for the selected objects. Keep their collections selectable in the active view layer.
-2. Keep the artist UVs. Create **Bake0** for the atlas and optionally **Bake1** for lighting or a second state, in that order. Use the baking workflow below or pack images from an existing bake.
-3. Create a normal Blender material for each set. For example, **TS.brass** exports as **brass**. Connect the baked images through named UV Map nodes. Its viewport color, metallic and roughness define the flat GLB material. Enable **Export 16-bit Bake0 UVs** to halve the storage used by Bake0 coordinates in the GLB. Both U and V must stay within 0–1 or export fails. Leave it off for tiling outside that range or to retain 32-bit float precision.
-4. On each original material, choose its baked material in the sidebar. This mapping applies everywhere the source material is shared. Make an independent copy of a source material for faces that use a different set.
-5. **Toggle Baked Preview** uses object slots to display the baked material. Material Preview shows the node graph. Solid shading with Material color shows the GLB colors. Toggle back before editing slots or source shaders. This requires data-linked source slots.
-6. Save the artist file, then use **File → Export → Texture Sets (.glb)**. **Export Packed Maps (.zip)** collects direct Image Texture nodes from the baked materials. Image filenames must be unique. Repack edited images first.
+| In Blender | Export | Runtime |
+| --- | --- | --- |
+| Color code `TS.brass` | Flat GLB material named `brass` | Look up `brass` in the material registry |
+| Texture set `TX.props` | External maps and UV channel in `sets.props` | Load once and share across shaders |
+| Bake receivers | Blender-only destinations and preview links | Application code chooses sets and uniforms |
 
-Export reads the saved file. A background Blender process works on a temporary sibling copy so relative paths still resolve. The UI waits for it to finish. The add-on replaces the chosen GLB only after it checks the output. It never saves the artist file. A headless export reads the disk version even if there are changes in memory.
+A slot can have no images, as with a procedural beam. Named TX groups with exportable maps are file-wide, so a runtime variant can load a set without a Blender receiver. Two slots can receive one atlas. A slot can receive a color set on Bake0 and a light set on Bake1. A runtime variant can switch sets without changing the GLB if the UV layouts match. Colors are visual identifiers. Use names as keys.
 
-UV layout, channel packing, mobile variants and game-specific shaders remain separate. The GLB export applies modifiers, includes cameras, custom attributes, skins and sampled animation, and omits morph targets. Use the normal exporter for assets needing other settings.
+## Playground
 
-## Export a JOYCO v1 manifest
+[Download Tractor-Beam.blend](https://r2.joyco.studio/blender/texture-sets/Tractor-Beam.blend) to try the color codes, texture sets and embedded bake recipes. The editable scene includes the source meshes, animation, packed images and Blender Text blocks. Review embedded Python before enabling a custom bake.
 
-Use **File → Export → Export GLB + Maps + Manifest (.zip)** or the equivalent sidebar button. Save the blend with the images packed first. The ZIP contains the texture-free GLB named after the blend, `manifest.json` and a `maps/` folder of original packed files. Export stages and checks everything before replacing the ZIP. The standalone GLB and map exports remain available.
+From the repository root, use Node 20+ to manage the working copy.
 
-- Name baked materials `TS.<slot>`. Slot and set names must match `^[a-z][a-z0-9-]*$`. Each exported mesh needs Bake0 and a material on every face.
-- Connect a **UV Map** node directly to each destination Image Texture. Open **Manifest maps** on the baked material to set the role and optional set name per node.
-- **Auto** recognizes the node labels `color`, `orm` (R occlusion, G roughness, B metallic), `normal` and `lightmap`. Otherwise it uses the base/diffuse color, normal, diffuse light or transfer preset. For other bakes choose the role explicitly or select **Exclude**. Export preserves the packed bytes and does not repack channels or transcode to KTX2.
-- Blank set names follow the slot. If a material uses both UVs, the Bake1 group defaults to `<slot>-bake1`. Override the names to use, for example, `props` on Bake0 and `light` on Bake1. Multiple sets can reference one packed image. A set cannot mix UVs or assign two distinct files to one role.
-- The `slots` table reflects GLB material names, base colors and object names. Surface area is measured in square meters after modifiers and world transforms. UV coverage is the union of Bake0 triangles clipped to the unit square. Overlapping islands count once. The `sets` table is independent. Choose which sets a shader uses in application code.
-- Each GLB carries `asset.extras.joyco` with the schema, version and first 12 hex digits of the saved blend's SHA-256. A matching hash identifies a shared source file. It does not authenticate the exported pixels.
+```sh
+node blender/texture-sets/playground.mjs pull    # restore a missing .context/Tractor-Beam.blend
+node blender/texture-sets/playground.mjs check   # compare the saved file with the public download
+node blender/texture-sets/playground.mjs push    # replace the CDN copy and verify it
+```
+
+Pull never overwrites an existing file. After editing the playground, pack new assets, save the blend and push it to the same URL. Publish only the shared playground, never another artist file. For uploads, use JOYCO MCP’s `create_upload` with bucket `cdn`, key `blender/texture-sets/Tractor-Beam.blend` and filename `.context/Tractor-Beam.blend`. Supply the returned `uploadUrl` as `JOYCO_UPLOAD_URL` for the push command, or run the MCP upload script and then `check`. Never commit the temporary URL. Pull and check need no authentication.
+
+## Trace a material
+
+Hover the **?** beside either list for a definition, or click it for a popup. Selecting a mesh or switching material slots highlights its color code and first linked bake set, even during baked preview. Checkmarks identify all linked sets. Unassigned materials clear both highlights. Each Blender window keeps its own highlights. You can browse manually until that window’s active selection or its assignment changes. Click a code or set to inspect it without changing the assignment. Under a selected set, expand **Blender Materials** to see the reverse lookup grouped by color code. This inventory includes unused source slots. For a custom bake, the displayed script determines the actual pixel inputs.
+
+`Bake0` and `Bake1` are reserved export layers for `TEXCOORD_0` and `TEXCOORD_1`. Keep descriptive names on all other UV layers. Sets sharing a layout can use the same channel.
+
+## Author in Blender
+
+1. Under **Color Codes**, create a slot, choose its swatch, then pick a mesh and source material and click **Assign**. A source material shares its assignment across all objects. Copy it first for independent control. **Select** locates affected objects. Code names and set names each follow `^[a-z][a-z0-9-]*$`.
+2. Keep artist UVs. Add **Bake0** and optionally **Bake1**. Choose **Bake0 precision** in the GLB or bundle exporter. Per color code keeps saved settings. 16-bit halves Bake0 storage and rejects coordinates outside 0–1. Use 32-bit for tiling. These overrides leave source UVs and Bake1 alone.
+3. Under **Texture Sets**, create a group, choose its UV and use **Add Map**. For existing images, wire Image Texture nodes directly to a UV Map node in the `TX.` material and give them names under **Manifest maps**. Reuse image datablocks across groups when they share an atlas. A group uses one UV and a single file per key.
+4. With preview disabled, select a color code and a texture set, then add the code as a bake receiver. Repeat for other codes or sets. **Enable Baked Preview** displays the first linked set’s graph through object slots. Wire that graph for the desired look. Click a thumbnail label to inspect its full image. Turn off preview before changing assignments.
+5. Pack the maps and save your blend. The bundle uses assigned meshes and their rig and parent dependencies. Source edits stay in Blender.
+
+Older combined materials with one unambiguous set migrate on load. The texture graph becomes `TX.<name>` and the source points to a separate `TS.<slot>` carrying its original color. Multi-group or ambiguous graphs stay inline on their original slot. Inspect **Manifest maps** there. Older Auto maps need an explicit key or exclusion. Previous object inclusion and contribution flags are ignored.
+
+## Export
+
+- **File → Export → glTF 2.0 → GLB** uses Blender’s object filters, modifier, camera, compression and animation options. While this add-on is enabled, all native GLB exports use flat materials and suppress images, including in unrelated scenes. Each JOYCO slot uses `KHR_materials_unlit` so Three.js loads it as a `MeshBasicMaterial`. The slot carries its name and swatch color. Supply metallic and roughness in the application shader. A JOYCO scene with color codes requires a saved source, assigned faces and Bake0. Only Bake0 and Bake1 UVs travel. The exporter validates a staged GLB before replacing the destination. The separate `.gltf` format is unchanged.
+- **Export Maps + Manifest** always includes `maps/` and `manifest.json`. This standalone `joyco.texture-maps` inventory reflects live source assignments, including unused slots. It has no GLB provenance or geometry metrics. Excluded maps are omitted.
+- **File → Export → Export GLB + Maps + Manifest** produces the complete `joyco.texture-sets` v1 bundle. Its isolated worker uses the saved blend, applies modifiers and validates before publishing. The ZIP contains a texture-free GLB, packed files under `maps/` and one `manifest.json`. The GLB and manifest share the first 12 hex digits of the saved blend’s SHA-256. Re-export them together after UV edits.
+
+The v1 `slots` table holds GLB material names, linear RGBA colors, object names, evaluated area in m² and Bake0 UV coverage. The independent `sets` table holds one UV and a map dictionary per set. Standard keys are `color`, `orm` (occlusion, roughness, metallic), `normal` and `lightmap`. Named extensions such as `signal` are allowed. No slot stores a runtime set choice. Only export the GLB geometry layer. Never embed images during downstream processing. Preserve unreferenced UVs, material names, object names and asset extras.
 
 ### Validate in a build
 
@@ -30,7 +54,7 @@ After unpacking or editing the manifest, run the included standard-library valid
 
 ```sh
 python3 blender/texture-sets/texture_sets/manifest.py output/manifest.json \
-  --blend studio.blend --variant plastic/visor
+  --blend studio.blend --variant plastic/visor --types output/names.d.ts
 ```
 
 The validator checks the v1 names, GLB metadata, slots, objects, colors, UV channels present on GLB meshes and relative map files. Application code checks that each chosen set matches its specific mesh. A failed check returns a nonzero exit code.
@@ -51,6 +75,37 @@ ts = sys.modules[bpy.types.TS_PT_sets.__module__]
 print(ts.agent_guide())
 ```
 
+### Manage slots and sets
+
+See the [agent API](texture_sets/AGENT_GUIDE.md#manage-groups-in-the-open-scene) for complete examples. Use `ts.create_slot("brass")` and `ts.assign_slot("brass", [handle])` for geometry. Use `ts.create_set("props")` and `ts.add_receivers("props", ["brass"])` for maps.
+
+### Bind runtime materials
+
+The bundled [runtime.mjs](texture_sets/runtime.mjs) helper accepts GLTFLoader output and Three.js materials, including TSL node materials. Load external maps relative to the manifest and use their UV channels. Reuse textures where possible. Resolve each variant against the original GLB object name before using the base slot.
+
+```js
+const { maps, channel } = textureSet(manifest, "props")
+const color = await loader.loadAsync(new URL(maps.color, manifestURL).href)
+color.flipY = false
+color.channel = channel
+color.colorSpace = THREE.SRGBColorSpace
+bindMaterials(gltf, manifest, {
+  brass: makeBrass(color),
+  paint: makePaint(color),
+  "paint/Door": makePaint(color, { tint: "#f1ac64" })
+})
+```
+
+### Custom data maps
+
+```python
+mask = ts.add_map("props", "interaction-mask", size=512)
+wind = ts.add_map("props", "wind", size=1024, float_buffer=True)
+tint = ts.add_map("props", "tint", size=512, color_space="sRGB")
+```
+
+All new maps default to byte PNG and Non-Color, including maps named `color`. Choose a Blender color space with `color_space` and use `float_buffer=True` for floating-point OpenEXR. Fill or bake the image, then pack it before exporting. The consuming shader defines the channels and units.
+
 ## Native baking with Python or MCP
 
 Start by inspecting the current scene. The extension exposes Blender objects directly, so an agent can follow material links, examine shaders, inspect UVs and check the current lighting setup. These helpers work on the open scene, including unsaved changes. No preset is required.
@@ -63,12 +118,12 @@ import sys
 texture_sets = sys.modules[bpy.types.TS_PT_sets.__module__]
 for row in texture_sets.bindings():
     print(row.object.name, row.slot, row.source, row.material, row.image,
-          row.uv_layer, row.object.ts_contribute, row.image and row.image.ts_exclude)
+          row.uv_layer, row.image and row.image.ts_exclude)
 ```
 
-Each row describes a data-linked source slot on an included mesh and a direct Image Texture node on its baked material. The inventory includes unused slots and **Keep existing** images. Missing mappings and indirect UV connections appear as `None`. Inspect `row.node` and `row.material.node_tree` for custom graphs. For a custom workflow such as baking to vertex colors, use this inventory alone and run Blender normally.
+Each row describes a data-linked source slot on a mapped mesh and a direct Image Texture node on its baked material. The inventory includes unused slots and **Keep existing** images. Missing mappings and indirect UV connections appear as `None`. Inspect `row.node` and `row.node.id_data` for custom graphs. For a custom workflow such as baking to vertex colors, use this inventory alone and run Blender normally.
 
-For an image bake, `prepare` temporarily activates target nodes on the original shaders, directs unrelated slots to a scratch image and selects the receivers that share the atlas. It honors contribution settings and suspends baked preview. Pass the resolved UV layer to Blender. Choose your own engine, passes, shading, samples and bake options.
+For an image bake, `prepare` temporarily activates target nodes on the original shaders, directs unrelated slots to a scratch image and selects the receivers that share the atlas. It honors the image’s exclusion collection and suspends baked preview. Pass the resolved UV layer to Blender. Choose your own engine, passes, shading, samples and bake options.
 
 ```python
 # Example for a scene already using Cycles. Pick the actual image from bindings().
@@ -94,20 +149,20 @@ Inspect the working image before replacing any set links. The helper never saves
 For repeatable jobs, choose a preset on the image. Its size controls the bake resolution. Its **Optional preset** and optional **Exclude** collection are saved in the blend. Existing maps default to **Keep existing**, including externally baked images.
 
 1. In the baked material, connect a **UV Map** node named for the UV layer (`Bake0` or `Bake1`) directly to each destination **Image Texture** vector input. Keep the shader's original texture coordinates on the source materials. Arrange non-overlapping islands for all receivers of each atlas before baking.
-2. Under **Texture Sets → Bake presets**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
-3. Set samples and bake margin in Blender. Save the blend, then use **Bake** for one image, **Bake Set** for all enabled images on that material, or **Run All Bake Presets** for every enabled map on included objects. Shared images run once. Keep all receiving meshes selectable and renderable. The active view layer, frame, lights and world come from the saved scene.
-4. Inspect with **Toggle Baked Preview**. Undo to reject the result or save to keep it. Pack or save any painted edits before rebaking. The worker reads the last saved file even in background mode.
+2. Under **JOYCO → Bake presets**, choose the pass per image. **Base color** reads the Base Color input of a Principled BSDF connected to the material output, including metallic surfaces. **Diffuse light** uses direct and indirect diffuse illumination without albedo. Other choices include diffuse color, combined, tangent normals, roughness, emission and AO.
+3. Set samples and bake margin in Blender. Use **Bake** for one image, **Bake Set** for all enabled images on that material, or **Run All Bake Presets** for every enabled map on mapped meshes. Shared images run once. Keep all receiving meshes selectable and renderable. The batch takes one temporary snapshot of the open scene, including unsaved edits to the frame, lights, materials and internal scripts. It never overwrites your working file.
+4. Inspect with **Enable Baked Preview**. Undo to reject the result or save to keep it. Pack or save any painted edits before rebaking.
 
-**Movable props.** Leave **Include in GLB** on for the headphones. Turn off **Contribute to bakes** on them, or put them in a collection and choose that collection in **Exclude** on just the desk lightmap. Bake the desk and headphones. The desk gets no permanent headphone shadow. The headphones receive light on their own map. If both use the same map, both are baked together with the excluded prop's secondary ray visibility disabled. Excluding a receiver also disables its own shadowing. Lights and occluders can contribute without being exported.
+**Movable props.** Use Blender’s ray visibility controls or your baking tool to control shadows. For a map-specific exception in a Texture Sets bake, put the headphones in a collection and choose it in **Exclude** on the desk lightmap. Bake the desk and headphones. The desk gets no permanent headphone shadow. The headphones receive light on their own map. If both use the same map, both are baked together with the excluded prop's secondary ray visibility disabled. Excluding a receiver also disables its own shadowing. Lights and occluders can contribute without being exported.
 
-**Shared atlases.** All included meshes whose set points to the same image participate, even across different set materials. All references must agree on the bake UV. Other material slots use temporary scratch targets. A partial rebake of one object on a shared sheet would erase the other islands, so membership comes from the material links rather than the viewport selection.
+**Shared atlases.** All meshes whose set points to the same image participate, even across different set materials. All references must agree on the bake UV. Other material slots use temporary scratch targets. A partial rebake of one object on a shared sheet would erase the other islands, so membership comes from the material links rather than the viewport selection.
 
 Each pass runs in a fresh background Blender copy. The interface waits for completion. Only after all passes succeed does the add-on swap in new packed images. The original files stay on disk. Float, light and combined results use EXR. Other results use PNG. The old files are never overwritten automatically. Leave custom channel packs and encoded game lightmaps on **Keep existing** unless you have a separate conversion step.
 
 ### Custom scripts stored in the blend
 
 1. In Blender's Text Editor, create an internal Text block defining `def bake(context):`. Leave **Register** off. See the [distance map example and Python API](texture_sets/AGENT_GUIDE.md#save-and-replay-a-custom-image-procedure).
-2. On a destination image in **Texture Sets → Bake presets**, choose **Custom script** and select the Text. **Open Script** shows it in the Text Editor. Save the blend.
+2. On a destination image in **JOYCO → Bake presets**, choose **Custom script** and select the Text. **Open Script** shows it in the Text Editor. Save the blend to keep the Text and its assignment across sessions.
 3. Choose **Run Script**, **Bake Set** or **Run All Bake Presets**. Review every script listed before approving. The extension never runs these scripts on file open. **Only run trusted code.** The temporary Blender process has access to your files and can run commands on your computer.
 4. Inspect the packed result and save to keep it. The script stays attached to the replacement image. Several images can share one Text. A shared destination runs once per batch.
 
@@ -120,7 +175,7 @@ For an existing set of baked image textures, choose **Transfer base color**, **T
 - The source material must use a Principled BSDF connected to Surface. Connect the source images directly, through a tangent Normal Map for normals or through RGB Separate Color for packed scalar channels. Input coordinates can use a UV Map, the active render UVs or an identity Mapping node.
 - The destination UVs must scale and offset the source UVs into integer pixel rectangles. Use positive scales, no rotation or wrapping. The scene bake margin extends the edge pixels on all four sides. Leave that space free around each tile. A shared source tile can be used by multiple meshes.
 - The transfer filters the encoded RGB values with Lanczos-3, normalizes resized normals, and writes white, roughness and metallic into R, G and B respectively. Outputs are 8-bit RGB PNGs. Source images must be opaque, file-backed (packed is fine), and either byte images or 16-bit PNGs. Use **Keep existing** for cutouts and custom channel encodings.
-- Set `image.ts_pass` to `TRANSFER_COLOR`, `TRANSFER_NORMAL` or `TRANSFER_MR` to configure this from Python. For example, a 2048² atlas with 1024² tiles and 8 px margins uses 1008² interiors. The lower left tile maps each source UV component to `(8 + 1008 * uv) / 2048`. Save the recipe, then use **Bake Set**.
+- Set `image.ts_pass` to `TRANSFER_COLOR`, `TRANSFER_NORMAL` or `TRANSFER_MR` to configure this from Python. For example, a 2048² atlas with 1024² tiles and 8 px margins uses 1008² interiors. The lower left tile maps each source UV component to `(8 + 1008 * uv) / 2048`. Use **Bake Set**.
 
 ### Atlas recipes
 
@@ -156,21 +211,19 @@ Use the same persistent Blender properties as the sidebar. For example, with an 
 import bpy
 
 prop = bpy.data.objects["Headphones"]
-prop.ts_include = True
-prop.ts_contribute = False
-prop.data.materials[0].ts_set = bpy.data.materials["TS.props"]
+prop.data.materials[0].ts_set = bpy.data.materials["TS.brass"]
 light = bpy.data.images["desk_light.exr"]
 light.ts_pass = 'LIGHT'
 light.ts_exclude = bpy.data.collections["Movable"]
 ```
 
-After saving the recipe, run one of these operators. Requests containing custom scripts require explicit approval with `allow_scripts=True` after reviewing all selected scripts. Preview before saving the resulting images.
+Run one of these operators. Requests containing custom scripts require explicit approval with `allow_scripts=True` after reviewing all selected scripts. Preview before saving the resulting images.
 
 ```python
 bpy.ops.texture_sets.bake(image_name="desk_light.exr")
 # Or bake all configured maps on a set
-bpy.ops.texture_sets.bake(material_name="TS.props")
-# Or rebuild every configured set from the saved scene
+bpy.ops.texture_sets.bake(material_name="TX.props")
+# Or rebuild every configured set from the open scene
 bpy.ops.texture_sets.bake(all_sets=True)
 ```
 
@@ -182,8 +235,10 @@ From the repository root, run these commands with Blender on PATH.
 node scripts/blender-addons.mjs validate
 node scripts/blender-addons.mjs build texture-sets
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_export.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_gltf.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_manifest.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_native.py
+blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_manage.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_custom.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_bake.py
 blender -b --factory-startup --python-exit-code 1 -P blender/texture-sets/test_transfer.py

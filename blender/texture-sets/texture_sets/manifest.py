@@ -6,8 +6,8 @@ import re
 import struct
 
 SCHEMA = "joyco.texture-sets"
+MAPS_SCHEMA = "joyco.texture-maps"
 VERSION = 1
-ROLES = ("color", "orm", "normal", "lightmap")
 UVS = ("Bake0", "Bake1")
 
 
@@ -26,14 +26,39 @@ def check_name(name):
     return name
 
 
-def read_glb(path):
+def slot_name(name):
+    if not name.startswith("TS."):
+        raise ValueError(f"{name}: expected a TS. color code")
+    return check_name(name[3:])
+
+
+def typescript(data):
+    """Distinct name spaces. Only runtime code may choose the shader and its sets."""
+    def union(keys):
+        return " | ".join(repr(check_name(k)) for k in sorted(keys)) or "never"
+    return (f"export type MaterialSlot = {union(data['slots'])}\n"
+            f"export type TextureSet = {union(data['sets'])}\n")
+
+
+def _uses_texture(value):
+    if isinstance(value, dict):
+        return any(key.lower().endswith("texture") or _uses_texture(item)
+                   for key, item in value.items() if key != "extras")
+    if isinstance(value, list):
+        return any(_uses_texture(item) for item in value)
+    return False
+
+
+def read_glb(path, *, require_mesh=True):
     with path.open("rb") as stream:
         magic, version, size, length, kind = struct.unpack("<4sIII4s", stream.read(20))
         if (magic, version, size, kind) != (b"glTF", 2, path.stat().st_size, b"JSON") or length > size - 20:
             raise ValueError("Incomplete GLB")
         doc = json.loads(stream.read(length))
-    if not doc.get("meshes") or doc.get("images") or doc.get("textures"):
-        raise ValueError("Expected a mesh export without textures")
+    if require_mesh and not doc.get("meshes"):
+        raise ValueError("Expected a mesh export")
+    if doc.get("images") or doc.get("textures") or _uses_texture(doc.get("materials", [])):
+        raise ValueError("JOYCO requires a texture-free GLB. Export maps separately.")
     return doc
 
 
@@ -42,6 +67,9 @@ def glb_slots(doc):
     names = []
     for mat in doc.get("materials", []):
         name = check_name(mat.get("name", ""))
+        if ("KHR_materials_unlit" not in doc.get("extensionsUsed", [])
+                or mat.get("extensions", {}).get("KHR_materials_unlit") != {}):
+            raise ValueError(f"{name}: expected an unlit GLB color code")
         if name in slots:
             raise ValueError(f"Duplicate GLB slot {name}")
         names.append(name)
@@ -85,6 +113,8 @@ def validate(data, root, variants=(), blend=None):
     if any(joyco.get(k) != v for k, v in stamp(digest).items()):
         raise ValueError("GLB and manifest have different source metadata")
     slots = data["slots"]
+    if any("sets" in slot or "set" in slot for slot in slots.values()):
+        raise ValueError("Choose texture sets in runtime code, not in manifest slots")
     expected = glb_slots(doc)
     if slots.keys() != expected.keys():
         raise ValueError("GLB and manifest slots differ")
@@ -97,19 +127,35 @@ def validate(data, root, variants=(), blend=None):
     # by mesh nodes without requiring every mesh to provide every channel.
     attributes = {key for node in doc["nodes"] if "mesh" in node
                   for prim in doc["meshes"][node["mesh"]]["primitives"] for key in prim["attributes"]}
-    for name, group in data["sets"].items():
-        check_name(name)
-        if group["uv"] not in UVS or not group["maps"] or set(group["maps"]).difference(ROLES):
-            raise ValueError(f"{name}: invalid maps or UV layer")
-        channel = f"TEXCOORD_{UVS.index(group['uv'])}"
-        if channel not in attributes:
-            raise ValueError(f"{name}: missing {group['uv']} ({channel}) in GLB")
-        for path in group["maps"].values():
-            relative_file(root, path)
+    validate_sets(data, root, attributes)
     for key in variants:
         name, _, obj = key.partition("/")
         if name not in slots or obj not in slots[name]["objects"]:
             raise ValueError(f"Unknown material variant {key}")
+
+
+def validate_sets(data, root, attributes=None):
+    for name, group in data["sets"].items():
+        check_name(name)
+        if group["uv"] not in UVS or not isinstance(group["maps"], dict) or not group["maps"]:
+            raise ValueError(f"{name}: invalid maps or UV layer")
+        channel = f"TEXCOORD_{UVS.index(group['uv'])}"
+        if attributes is not None and channel not in attributes:
+            raise ValueError(f"{name}: missing {group['uv']} ({channel}) in GLB")
+        for map_name, path in group["maps"].items():
+            check_name(map_name)
+            relative_file(root, path)
+
+
+def validate_maps(data, root):
+    """Check the standalone maps ZIP without asserting a GLB or source hash."""
+    if data["schema"] != MAPS_SCHEMA or type(data["version"]) is not int or data["version"] != 1:
+        raise ValueError("Unsupported map manifest")
+    validate_sets(data, root)
+    for name, slot in data["slots"].items():
+        check_name(name)
+        if not slot["objects"] or len(slot["color"]) != 4:
+            raise ValueError(f"{name}: invalid map slot")
 
 
 if __name__ == '__main__':
@@ -119,9 +165,17 @@ if __name__ == '__main__':
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--blend", type=Path)
     parser.add_argument("--variant", action="append", default=[])
+    parser.add_argument("--types", type=Path, help="Write TypeScript unions after validation")
     args = parser.parse_args()
     try:
         data = json.loads(args.manifest.read_text(encoding="utf-8"))
-        validate(data, args.manifest.parent, args.variant, args.blend)
+        if data["schema"] == MAPS_SCHEMA:
+            if args.blend or args.variant:
+                raise ValueError("Source and variant checks require the GLB bundle")
+            validate_maps(data, args.manifest.parent)
+        else:
+            validate(data, args.manifest.parent, args.variant, args.blend)
+        if args.types:
+            args.types.write_text(typescript(data), encoding="utf-8")
     except (OSError, KeyError, ValueError, TypeError, AttributeError, IndexError, struct.error) as exc:
         parser.error(str(exc))

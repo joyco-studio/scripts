@@ -7,11 +7,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 import manifest
+from gltf import normalize_uv, unlit_material, use_u16
+from targets import has_set, register_links
 
 
 def prepare(mesh):
     if not mesh.materials:
-        return
+        raise ValueError(f"{mesh.name}: assign a color code")
     faces = np.empty(len(mesh.polygons), dtype=np.int32)
     mesh.polygons.foreach_get("material_index", faces)
     targets = []
@@ -19,8 +21,11 @@ def prepare(mesh):
     for index in np.unique(faces):
         source = mesh.materials[int(index)]
         target = source and source.ts_set
-        if source and not target:
-            raise ValueError(f"{mesh.name}: assign a baked material to {source.name}")
+        if not source:
+            raise ValueError(f"{mesh.name}: empty material slot")
+        if not target:
+            raise ValueError(f"{mesh.name}: assign a color code to {source.name}")
+        manifest.slot_name(target.name)
         if target not in targets:
             targets.append(target)
         slots[index] = targets.index(target)
@@ -28,7 +33,7 @@ def prepare(mesh):
     for target in targets:
         mesh.materials.append(target)
     mesh.polygons.foreach_set("material_index", slots[faces])
-    if mesh.uv_layers and "Bake0" not in mesh.uv_layers:
+    if "Bake0" not in mesh.uv_layers:
         raise ValueError(f"{mesh.name}: missing Bake0")
     for layer in list(mesh.uv_layers)[::-1]:
         if layer.name not in ("Bake0", "Bake1"):
@@ -41,44 +46,51 @@ def prepare(mesh):
 
 
 class glTF2ExportUserExtension:
-    """Keep small UV islands intact through downstream Draco compression."""
+    """Replace export placeholders without relying on Blender shader detection."""
+    is_critical = True
 
     def gather_asset_hook(self, asset, *args):
         asset.extras = {**(asset.extras or {}), "joyco": manifest.stamp(digest)}
 
     def gather_mesh_hook(self, mesh, *args):
         for primitive in mesh.primitives:
-            if not primitive.material or primitive.material.name not in precise:
-                continue
-            uv = primitive.attributes['TEXCOORD_0']
-            if not uv.normalized:
-                data = np.frombuffer(uv.buffer_view.data, dtype='<f4')
-                if not np.all((data >= 0) & (data <= 1)):
-                    raise ValueError("Normalized UVs must be inside the unit square")
-                uv.buffer_view.data = np.rint(data * 65535).astype('<u2').tobytes()
-                uv.normalized = True
-                uv.component_type = 5123
+            if not primitive.material:
+                raise ValueError(f"{mesh.name}: missing color code")
+            primitive.material = codes[primitive.material.name]
+            if primitive.material.name in precise:
+                normalize_uv(primitive.attributes['TEXCOORD_0'])
 
 
+codes = {}
 precise = set()
 
 
-def main(scene_name, output, bundle_source=""):
+def main(scene_name, output, bundle_source="", precision="SLOT"):
     global digest
+    register_links()
     digest = manifest.blend_hash(bpy.data.filepath)
     if bundle_source:
-        import bake
         import bundle
-        bake.properties()
         bundle.properties()
+        bundle.migrate_maps(None)
     bpy.types.Material.ts_u16 = bpy.props.BoolProperty()
     bpy.types.Material.ts_set = bpy.props.PointerProperty(type=bpy.types.Material)
-    bpy.types.Object.ts_include = bpy.props.BoolProperty()
     scene = bpy.data.scenes[scene_name]
     bpy.context.window.scene = scene
-    objects = []
+    objects = [obj for obj in scene.objects if has_set(obj)]
+    if not objects:
+        raise ValueError("Assign a color code to at least one mesh")
+    selected = set(objects)
+    for obj in objects:
+        selected.update(mod.object for mod in obj.modifiers if mod.type == 'ARMATURE' and mod.object)
+    for obj in tuple(selected):
+        parent = obj.parent
+        while parent:
+            if parent.type in {'ARMATURE', 'EMPTY'}:
+                selected.add(parent)
+            parent = parent.parent
     for obj in scene.objects:
-        if obj.ts_include:
+        if obj in selected:
             if obj.name not in bpy.context.view_layer.objects:
                 raise ValueError(f"{obj.name}: excluded from view layer")
             obj.hide_select = obj.hide_viewport = False
@@ -89,10 +101,9 @@ def main(scene_name, output, bundle_source=""):
                         slot.link = 'DATA'
                 if any(slot.link == 'OBJECT' for slot in obj.material_slots):
                     raise ValueError(f"{obj.name}: use data-linked materials")
-                objects.append(obj)
         if obj.name in bpy.context.view_layer.objects:
-            obj.select_set(obj.ts_include)
-        if obj.ts_include and not obj.select_get():
+            obj.select_set(obj in selected)
+        if obj in selected and not obj.select_get():
             raise ValueError(f"{obj.name}: enable collection selection")
     # Evaluate all modifiers against the original slot indices and UV layers.
     # Like the glTF exporter, leave armatures for skinning.
@@ -124,20 +135,12 @@ def main(scene_name, output, bundle_source=""):
         sets = bundle.export_maps(targets, Path(output).parent)
         metrics = bundle.measure(objects, scene)
     for mat in targets:
-        # Build a flat PBR material independently of the artist's preview graph.
-        if mat.node_tree is None:
-            mat.use_nodes = True
-        tree = mat.node_tree
-        tree.nodes.clear()
-        shader = tree.nodes.new("ShaderNodeBsdfPrincipled")
-        shader.inputs["Base Color"].default_value = mat.diffuse_color
-        shader.inputs["Roughness"].default_value = mat.roughness
-        shader.inputs["Metallic"].default_value = mat.metallic
-        tree.links.new(shader.outputs[0], tree.nodes.new("ShaderNodeOutputMaterial").inputs[0])
-        name = mat.name.removeprefix("TS.")
-        mat.rename(name, mode='ALWAYS')
-        if mat.ts_u16:
-            precise.add(name)
+        codes[mat.name] = unlit_material(mat)
+        if use_u16(mat, precision):
+            precise.add(codes[mat.name].name)
+        # Avoid exporting any part of an inline legacy preview graph.
+        if mat.node_tree:
+            mat.node_tree.nodes.clear()
     bpy.context.preferences.addons.new().module = __name__
     bpy.ops.export_scene.gltf(
         filepath=output, export_format='GLB', use_selection=True,
@@ -149,6 +152,8 @@ def main(scene_name, output, bundle_source=""):
     doc = manifest.read_glb(Path(output))
     if doc['asset'].get('extras', {}).get('joyco') != manifest.stamp(digest):
         raise ValueError("Failed to stamp GLB source hash")
+    if manifest.glb_slots(doc).keys() != names:
+        raise ValueError("Unexpected GLB color codes")
     if precise:
         for mesh in doc["meshes"]:
             for primitive in mesh["primitives"]:

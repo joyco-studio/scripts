@@ -1,8 +1,8 @@
 schema_version = "1.0.0"
 id = "texture_sets"
 version = "0.5.0"
-name = "Texture Sets"
-tagline = "Bake and preview texture sets, then export color-coded GLBs"
+name = "JOYCO • Color Codes & Texture Sets"
+tagline = "Export color-coded GLBs with external texture sets"
 maintainer = "JOYCO"
 type = "add-on"
 tags = ["Scene", "Import-Export", "Pipeline"]

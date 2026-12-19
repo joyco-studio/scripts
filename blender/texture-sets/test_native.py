@@ -16,7 +16,6 @@ def test():
     scene.cycles.samples = 1
     layer = bpy.context.view_layer
     prop = layer.objects.active
-    prop.ts_contribute = False
     a, left = receiver("Left", 2, 1)
     b, right = receiver("Right", 4, 1)
     right.image = image = left.image
@@ -24,7 +23,9 @@ def test():
     for obj, offset in ((a, 0), (b, .5)):
         for loop in obj.data.uv_layers["Bake1"].uv:
             loop.vector.x = offset + loop.vector.x / 2
-    a.ts_contribute = False
+    image.ts_exclude = bpy.data.collections.new("Excluded")
+    image.ts_exclude.objects.link(prop)
+    image.ts_exclude.objects.link(a)
     source = a.data.materials[0]
     tree = source.node_tree
     tree.nodes.active = tree.nodes["Principled BSDF"]
