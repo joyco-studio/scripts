@@ -53,9 +53,9 @@
     {
       "schema_version": "1.0.0",
       "id": "texture_sets",
-      "name": "Texture Sets",
-      "tagline": "Bake and preview texture sets, then export color-coded GLBs",
-      "version": "0.5.0",
+      "name": "JOYCO \u2022 Color Codes & Texture Sets",
+      "tagline": "Export color-coded GLBs with external texture sets",
+      "version": "0.6.0",
       "type": "add-on",
       "maintainer": "JOYCO",
       "license": [
@@ -70,9 +70,9 @@
         "Import-Export",
         "Pipeline"
       ],
-      "archive_url": "./texture_sets-0.5.0.zip",
-      "archive_size": 29434,
-      "archive_hash": "sha256:d98e4b8c891d5cd6e60c0ea726e1f7424fa786ab798eb689c84b1902fe98afdd"
+      "archive_url": "./texture_sets-0.6.0.zip",
+      "archive_size": 47826,
+      "archive_hash": "sha256:c7a0261114003ffae2ad75948f0a27e0c80f8da90692d4af3bda940436be1c7d"
     }
   ]
 }
